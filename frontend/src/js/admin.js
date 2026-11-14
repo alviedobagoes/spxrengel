@@ -41,7 +41,7 @@ import {
 
 import {
     initAdminCalendarWidget
-} from './calendar-widget.js';
+} from './calendar-widget.js?v=2026111404';
 
 // DOM Elements
 let tabButtons, tabContents;
