@@ -2468,14 +2468,7 @@ function openEmployeeModal(role, district) {
     
     // Filter employees by role
     let filteredEmployees = allEmployeesCache;
-    if (role === 'Driver') {
-        // Driver column includes both Driver Dedicated and Driver Mitra
-        filteredEmployees = allEmployeesCache.filter(emp => 
-            emp.role === 'Driver Dedicated' || emp.role === 'Driver Mitra'
-        );
-    } else {
-        filteredEmployees = allEmployeesCache.filter(emp => emp.role === role);
-    }
+    filteredEmployees = allEmployeesCache.filter(emp => emp.role === role);
     
     // Render employee checkboxes
     modalList.innerHTML = '';
@@ -2742,24 +2735,38 @@ function renderRosterColumns() {
         dedicatedCount.textContent = total;
     }
     
-    // Driver (Dedicated + Mitra)
+    // Driver Dedicated
     districts.forEach(district => {
-        const listId = `driver-${district.toLowerCase()}-list`;
+        const listId = `driver-dedicated-${district.toLowerCase()}-list`;
         const listElem = document.getElementById(listId);
         if (listElem) {
-            const driverDed = selectedEmployees['Driver Dedicated']?.[district] || [];
-            const driverMitra = selectedEmployees['Driver Mitra']?.[district] || [];
-            const combined = [...driverDed, ...driverMitra];
-            listElem.innerHTML = renderEmployeeNames(combined, district);
+            const employees = selectedEmployees['Driver Dedicated']?.[district] || [];
+            listElem.innerHTML = renderEmployeeNames(employees, district);
         }
     });
-    
-    // Update Driver count
-    const driverCount = document.getElementById('driver-count');
-    if (driverCount) {
-        const totalDed = districts.reduce((sum, d) => sum + (selectedEmployees['Driver Dedicated']?.[d]?.length || 0), 0);
-        const totalMitra = districts.reduce((sum, d) => sum + (selectedEmployees['Driver Mitra']?.[d]?.length || 0), 0);
-        driverCount.textContent = totalDed + totalMitra;
+
+    // Update Driver Dedicated count
+    const driverDedicatedCount = document.getElementById('driver-dedicated-count');
+    if (driverDedicatedCount) {
+        const total = districts.reduce((sum, d) => sum + (selectedEmployees['Driver Dedicated']?.[d]?.length || 0), 0);
+        driverDedicatedCount.textContent = total;
+    }
+
+    // Driver Mitra
+    districts.forEach(district => {
+        const listId = `driver-mitra-${district.toLowerCase()}-list`;
+        const listElem = document.getElementById(listId);
+        if (listElem) {
+            const employees = selectedEmployees['Driver Mitra']?.[district] || [];
+            listElem.innerHTML = renderEmployeeNames(employees, district);
+        }
+    });
+
+    // Update Driver Mitra count
+    const driverMitraCount = document.getElementById('driver-mitra-count');
+    if (driverMitraCount) {
+        const total = districts.reduce((sum, d) => sum + (selectedEmployees['Driver Mitra']?.[d]?.length || 0), 0);
+        driverMitraCount.textContent = total;
     }
     
     // Rider Plus

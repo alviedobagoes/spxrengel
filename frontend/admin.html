@@ -852,7 +852,7 @@
                             <p id="roster-export-date" class="text-lg text-gray-600 mt-1"></p>
                         </div>
                         
-                        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
+                        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-6">
                         <!-- Column 1: Rider Dedicated -->
                         <div class="bg-blue-50 rounded-lg shadow-md border-2 border-blue-300">
                             <div class="bg-blue-500 text-white p-4 rounded-t-lg">
@@ -878,12 +878,12 @@
                             </div>
                         </div>
                         
-                        <!-- Column 2: Driver Dedicated + Driver Mitra -->
+                        <!-- Column 2: Driver Dedicated -->
                         <div class="bg-green-50 rounded-lg shadow-md border-2 border-green-300">
                             <div class="bg-green-500 text-white p-4 rounded-t-lg">
                                 <div class="flex justify-between items-center">
-                                    <h3 class="text-lg font-bold">Driver Dedicated + Mitra</h3>
-                                    <span id="driver-count" class="text-2xl font-bold">0</span>
+                                    <h3 class="text-lg font-bold">Driver Dedicated</h3>
+                                    <span id="driver-dedicated-count" class="text-2xl font-bold">0</span>
                                 </div>
                             </div>
                             
@@ -892,10 +892,35 @@
                                     <!-- SOKO Sub-column -->
                                     <div class="border border-green-200 rounded-lg p-2 bg-white bg-opacity-50">
                                         <p class="text-xs font-bold text-green-700 text-center mb-2 border-b border-green-200 pb-1">SOKO</p>
-                                        <div id="driver-soko-list" class="space-y-1 min-h-[100px] text-sm">
+                                        <div id="driver-dedicated-soko-list" class="space-y-1 min-h-[100px] text-sm">
                                             <!-- Names will be populated here -->
                                         </div>
-                                        <button type="button" data-role="Driver" data-district="SOKO" class="add-employee-btn w-full mt-2 py-1.5 border border-dashed border-green-400 rounded text-green-600 hover:bg-green-100 text-xs font-medium transition">
+                                        <button type="button" data-role="Driver Dedicated" data-district="SOKO" class="add-employee-btn w-full mt-2 py-1.5 border border-dashed border-green-400 rounded text-green-600 hover:bg-green-100 text-xs font-medium transition">
+                                            ➕ Tambah
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <!-- Column 3: Driver Mitra 4W -->
+                        <div class="bg-teal-50 rounded-lg shadow-md border-2 border-teal-300">
+                            <div class="bg-teal-500 text-white p-4 rounded-t-lg">
+                                <div class="flex justify-between items-center">
+                                    <h3 class="text-lg font-bold">Driver Mitra 4W</h3>
+                                    <span id="driver-mitra-count" class="text-2xl font-bold">0</span>
+                                </div>
+                            </div>
+                            
+                            <div class="p-4">
+                                <div class="grid grid-cols-1 gap-3">
+                                    <!-- SOKO Sub-column -->
+                                    <div class="border border-teal-200 rounded-lg p-2 bg-white bg-opacity-50">
+                                        <p class="text-xs font-bold text-teal-700 text-center mb-2 border-b border-teal-200 pb-1">SOKO</p>
+                                        <div id="driver-mitra-soko-list" class="space-y-1 min-h-[100px] text-sm">
+                                            <!-- Names will be populated here -->
+                                        </div>
+                                        <button type="button" data-role="Driver Mitra" data-district="SOKO" class="add-employee-btn w-full mt-2 py-1.5 border border-dashed border-teal-400 rounded text-teal-600 hover:bg-teal-100 text-xs font-medium transition">
                                             ➕ Tambah
                                         </button>
                                     </div>
@@ -1446,7 +1471,7 @@
     <!-- JavaScript Modules -->
     <!-- html2canvas for export to image -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-    <script type="module" src="src/js/admin.js?v=2024092722"></script>
+    <script type="module" src="src/js/admin.js?v=2024092723"></script>
     
 </body>
 </html>
