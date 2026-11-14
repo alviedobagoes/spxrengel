@@ -5,12 +5,51 @@
 
 import { debugLog, errorLog } from './config.js';
 
+// Cached GPS coordinates for instant validation when face scan completes
+let cachedPosition = null;
+let cachedPositionTimestamp = 0;
+const GPS_CACHE_TTL_MS = 45000; // 45 seconds cache validity
+
+/**
+ * Pre-warm GPS location in the background when camera opens
+ * Stores result in memory cache so attendance submission doesn't have to wait for GPS lock
+ */
+export function prewarmGPS() {
+    if (!navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(
+        (position) => {
+            cachedPosition = {
+                latitude: position.coords.latitude,
+                longitude: position.coords.longitude,
+                accuracy: position.coords.accuracy
+            };
+            cachedPositionTimestamp = Date.now();
+            debugLog('✓ GPS pre-warmed in background:', cachedPosition);
+        },
+        () => {
+            // Silent ignore on prewarm error; will prompt/handle on actual scan
+        },
+        {
+            enableHighAccuracy: true,
+            timeout: 8000,
+            maximumAge: 45000
+        }
+    );
+}
+
 /**
  * Get current device GPS coordinates using Geolocation API
+ * Uses pre-warmed cache if fresh (< 45s old) for 0ms instant response
  * @param {number} timeout - Optional timeout in milliseconds (default: 10000)
  * @returns {Promise<Object>} { latitude, longitude, accuracy }
  */
 export async function getCurrentPosition(timeout = 10000) {
+    // Return cached position immediately if still fresh
+    if (cachedPosition && (Date.now() - cachedPositionTimestamp) < GPS_CACHE_TTL_MS) {
+        debugLog('Using pre-warmed cached GPS position:', cachedPosition);
+        return cachedPosition;
+    }
+
     return new Promise((resolve, reject) => {
         if (!navigator.geolocation) {
             reject(new Error('Geolocation API tidak didukung oleh browser ini'));
@@ -20,7 +59,7 @@ export async function getCurrentPosition(timeout = 10000) {
         const options = {
             enableHighAccuracy: true,    // Use GPS if available
             timeout: timeout,             // Configurable timeout
-            maximumAge: 30000             // Accept cached position up to 30 seconds old
+            maximumAge: 45000             // Accept cached position up to 45 seconds old
         };
         
         navigator.geolocation.getCurrentPosition(
@@ -30,6 +69,9 @@ export async function getCurrentPosition(timeout = 10000) {
                     longitude: position.coords.longitude,
                     accuracy: position.coords.accuracy // in meters
                 };
+                
+                cachedPosition = coords;
+                cachedPositionTimestamp = Date.now();
                 
                 debugLog(`GPS Position obtained:`, coords);
                 resolve(coords);

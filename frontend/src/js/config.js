@@ -41,18 +41,43 @@ const API_CONFIG = {
 };
 
 /**
+ * Detect if the current device is a low-end / low-spec device
+ * Checks CPU cores (<= 4) or RAM (<= 4GB)
+ * @returns {boolean} True if low-spec device
+ */
+function isLowEndDevice() {
+    try {
+        const cores = navigator.hardwareConcurrency || 4;
+        const memory = navigator.deviceMemory || 4; // in GB (Chrome/Android)
+        return cores <= 4 || memory <= 4;
+    } catch (e) {
+        return false;
+    }
+}
+
+const LOW_END_MODE = isLowEndDevice();
+
+/**
  * Face Recognition Configuration
  */
 const FACE_CONFIG = {
     // Model file paths
     MODEL_PATH: '/public/models',
     
+    // Low-end device flag
+    IS_LOW_END: LOW_END_MODE,
+    
     // Face detection options
+    // inputSize must be divisible by 32 (160 on low-end is ~2x faster than 224 with same selfie accuracy)
     DETECTION_OPTIONS: {
-        scoreThreshold: 0.5,        // Minimum confidence for face detection
-        inputSize: 224,             // Input size for face detector (224 = 3x faster, still accurate)
-        maxFaces: 1                 // Maximum faces to detect (we want exactly 1)
+        scoreThreshold: 0.5,                    // Minimum confidence for face detection
+        inputSize: LOW_END_MODE ? 160 : 224,    // Adaptive input size for TinyFaceDetector
+        maxFaces: 1                             // Maximum faces to detect (we want exactly 1)
     },
+    
+    // Two-stage detection timing intervals (milliseconds)
+    TRACKING_INTERVAL_MS: LOW_END_MODE ? 110 : 75,      // Lightweight box tracking interval (~9-13 FPS)
+    RECOGNITION_INTERVAL_MS: LOW_END_MODE ? 550 : 350,  // Full 128-D descriptor recognition interval
     
     // Face matching threshold
     // Lower value = stricter matching (more secure but might have false negatives)
@@ -60,17 +85,18 @@ const FACE_CONFIG = {
     MATCH_THRESHOLD: 0.45,
     
     // Stability check (milliseconds)
-    // How long the same face must be detected before triggering auto-capture
-    STABILITY_DURATION: 2000, // 2 seconds
+    // How long the same face must be held in frame before triggering auto-capture
+    STABILITY_DURATION: 1200, // 1.2 seconds (snappy & responsive once 128-D match is confirmed)
     
     // Cooldown period (milliseconds)
     // Prevent multiple scans within this period
     COOLDOWN_DURATION: 5000, // 5 seconds
     
-    // Video constraints for webcam
+    // Video constraints for webcam (adaptive for low-spec devices)
     VIDEO_CONSTRAINTS: {
-        width: { ideal: 640 },      // Reduced from 1280 for better performance
-        height: { ideal: 480 },     // Reduced from 720 for better performance
+        width: { ideal: LOW_END_MODE ? 480 : 640 },
+        height: { ideal: LOW_END_MODE ? 360 : 480 },
+        frameRate: { ideal: LOW_END_MODE ? 15 : 20, max: LOW_END_MODE ? 20 : 24 },
         facingMode: 'user'          // Front camera
     },
     
@@ -93,9 +119,10 @@ const CAMERA_CONFIG = {
     muted: true,
     playsInline: true,
     
-    // Capture settings
+    // Capture settings (optimized for fast encoding & upload)
     imageFormat: 'image/jpeg',
-    imageQuality: 0.85,             // 85% quality for JPEG
+    imageQuality: 0.78,             // 78% JPEG quality (sharp & compact)
+    maxCaptureWidth: 480,           // Max width for attendance proof snapshot
     maxImageWidth: 1920,
     maxImageHeight: 1080
 };

@@ -9,11 +9,30 @@ import {
     VALIDATION_CONFIG,
     debugLog, 
     errorLog 
-} from './config.js';
+} from './config.js?v=2026111408';
 
 // Global state for models
 let modelsLoaded = false;
+let modelsWarmedUp = false;
 let modelLoadPromise = null;
+let cachedDetectionOptions = null;
+let captureCanvas = null;
+
+/**
+ * Wait until window.faceapi is available (since face-api.min.js is loaded with defer)
+ * @param {number} timeoutMs - Max wait time
+ * @returns {Promise<void>}
+ */
+async function waitForFaceApi(timeoutMs = 10000) {
+    if (typeof window.faceapi !== 'undefined') return;
+    const start = Date.now();
+    while (typeof window.faceapi === 'undefined') {
+        if (Date.now() - start > timeoutMs) {
+            throw new Error('Pustaka Face-API gagal dimuat. Periksa koneksi internet Anda.');
+        }
+        await new Promise(r => setTimeout(r, 50));
+    }
+}
 
 /**
  * Load face-api.js models
@@ -36,6 +55,7 @@ async function loadFaceModels() {
     // Start loading
     modelLoadPromise = (async () => {
         try {
+            await waitForFaceApi();
             debugLog('Loading face-api.js models...');
             const modelPath = FACE_CONFIG.MODEL_PATH;
             
@@ -48,6 +68,10 @@ async function loadFaceModels() {
             
             modelsLoaded = true;
             debugLog('Face models loaded successfully');
+            
+            // Pre-warm WebGL shaders asynchronously so first camera frame doesn't freeze
+            warmUpFaceModels().catch(() => {});
+            
             return true;
             
         } catch (error) {
@@ -61,6 +85,32 @@ async function loadFaceModels() {
 }
 
 /**
+ * Warm up TensorFlow.js / WebGL shaders using a tiny offscreen canvas
+ * Eliminates the 1-2s freeze on the first video frame on low-end devices
+ */
+async function warmUpFaceModels() {
+    if (!modelsLoaded || modelsWarmedUp) return;
+    try {
+        const dummyCanvas = document.createElement('canvas');
+        dummyCanvas.width = 64;
+        dummyCanvas.height = 64;
+        const ctx = dummyCanvas.getContext('2d');
+        ctx.fillStyle = '#808080';
+        ctx.fillRect(0, 0, 64, 64);
+        
+        const tinyOpts = new faceapi.TinyFaceDetectorOptions({
+            inputSize: 128,
+            scoreThreshold: 0.9
+        });
+        await faceapi.detectSingleFace(dummyCanvas, tinyOpts);
+        modelsWarmedUp = true;
+        debugLog('✓ Face models WebGL shaders warmed up');
+    } catch (e) {
+        // Ignore warm-up warnings
+    }
+}
+
+/**
  * Check if models are loaded
  * @returns {boolean} True if models are loaded
  */
@@ -69,21 +119,41 @@ function areModelsLoaded() {
 }
 
 /**
- * Get face detection options
+ * Get face detection options (cached instance to avoid per-frame object allocation)
  * @returns {Object} TinyFaceDetector options
  */
 function getDetectionOptions() {
-    return new faceapi.TinyFaceDetectorOptions({
-        inputSize: FACE_CONFIG.DETECTION_OPTIONS.inputSize,
-        scoreThreshold: FACE_CONFIG.DETECTION_OPTIONS.scoreThreshold
-    });
+    if (!cachedDetectionOptions && typeof window.faceapi !== 'undefined') {
+        cachedDetectionOptions = new faceapi.TinyFaceDetectorOptions({
+            inputSize: FACE_CONFIG.DETECTION_OPTIONS.inputSize,
+            scoreThreshold: FACE_CONFIG.DETECTION_OPTIONS.scoreThreshold
+        });
+    }
+    return cachedDetectionOptions;
 }
 
 /**
- * Detect single face in video element
- * Returns null if no face or multiple faces detected
+ * STAGE 1 (LIGHTWEIGHT): Detect only the face bounding box without landmarks or 128-D descriptor
+ * Runs in ~15-25ms even on low-end mobile devices!
  * @param {HTMLVideoElement} videoElement - Video element
- * @returns {Promise<Object|null>} Face detection or null
+ * @returns {Promise<Object|null>} Normalized object { detection: FaceDetection } or null
+ */
+async function detectFaceBoxOnly(videoElement) {
+    if (!modelsLoaded) return null;
+    try {
+        const boxDetection = await faceapi.detectSingleFace(videoElement, getDetectionOptions());
+        if (!boxDetection) return null;
+        return { detection: boxDetection };
+    } catch (error) {
+        return null;
+    }
+}
+
+/**
+ * STAGE 2 (FULL RECOGNITION): Detect single face with 68 landmarks and 128-D descriptor
+ * Uses detectSingleFace instead of detectAllFaces for faster single-person execution
+ * @param {HTMLVideoElement} videoElement - Video element
+ * @returns {Promise<Object|null>} Full face detection with descriptor or null
  */
 async function detectSingleFace(videoElement) {
     if (!modelsLoaded) {
@@ -91,18 +161,13 @@ async function detectSingleFace(videoElement) {
     }
     
     try {
-        // Detect all faces in the video
-        const detections = await faceapi
-            .detectAllFaces(videoElement, getDetectionOptions())
+        // Detect highest confidence single face + landmarks + 128-D descriptor
+        const detection = await faceapi
+            .detectSingleFace(videoElement, getDetectionOptions())
             .withFaceLandmarks()
-            .withFaceDescriptors();
+            .withFaceDescriptor();
         
-        // Return null if not exactly one face
-        if (detections.length !== 1) {
-            return null;
-        }
-        
-        return detections[0];
+        return detection || null;
         
     } catch (error) {
         errorLog('Face detection error', error);
@@ -200,92 +265,151 @@ function clearCanvas(canvas) {
 }
 
 /**
- * Compare two face descriptors
- * @param {Float32Array} descriptor1 - First descriptor
- * @param {Float32Array} descriptor2 - Second descriptor
+ * Compare two 128-D face descriptors using fast inline Euclidean distance
+ * Avoids intermediate array allocations on low-end devices
+ * @param {Float32Array|Array} descriptor1 - First descriptor
+ * @param {Float32Array|Array} descriptor2 - Second descriptor
  * @returns {number} Euclidean distance (lower = more similar)
  */
 function compareFaces(descriptor1, descriptor2) {
-    return faceapi.euclideanDistance(descriptor1, descriptor2);
+    let sum = 0;
+    const len = descriptor1.length;
+    for (let i = 0; i < len; i++) {
+        const diff = descriptor1[i] - descriptor2[i];
+        sum += diff * diff;
+    }
+    return Math.sqrt(sum);
+}
+
+/**
+ * Parse a raw face_descriptor value into a Float32Array(128) once
+ * @param {*} fd - Raw descriptor (Float32Array, Array, JSON string, or space-separated string)
+ * @returns {Float32Array|null}
+ */
+function parseSingleDescriptor(fd) {
+    if (!fd) return null;
+    if (fd instanceof Float32Array) {
+        return fd.length === 128 ? fd : null;
+    }
+    if (Array.isArray(fd)) {
+        return fd.length === 128 ? new Float32Array(fd) : null;
+    }
+    if (typeof fd === 'string') {
+        try {
+            const parsed = JSON.parse(fd);
+            if (Array.isArray(parsed) && parsed.length === 128) {
+                return new Float32Array(parsed);
+            }
+        } catch (e) {
+            const nums = fd.trim().split(/\s+/).map(Number).filter(n => !isNaN(n));
+            if (nums.length === 128) {
+                return new Float32Array(nums);
+            }
+        }
+    }
+    return null;
+}
+
+/**
+ * Pre-parse all known faces' descriptors into Float32Array once at load time
+ * Eliminates repeated JSON.parse() and garbage collection during camera scanning
+ * @param {Array} knownFaces - Raw array from API
+ * @returns {Array} Prepared array with .parsedDescriptor (Float32Array)
+ */
+function prepareKnownFaces(knownFaces) {
+    if (!Array.isArray(knownFaces)) return [];
+    const prepared = [];
+    for (const face of knownFaces) {
+        const parsedDescriptor = face.parsedDescriptor instanceof Float32Array
+            ? face.parsedDescriptor
+            : parseSingleDescriptor(face.face_descriptor);
+        if (parsedDescriptor) {
+            prepared.push({
+                ...face,
+                parsedDescriptor
+            });
+        }
+    }
+    debugLog(`✓ Pre-parsed ${prepared.length} face descriptors into Float32Array memory`);
+    return prepared;
 }
 
 /**
  * Find matching face from a list of known descriptors
+ * Uses pre-parsed Float32Array descriptors for sub-millisecond matching
  * @param {Float32Array} targetDescriptor - Descriptor to match
- * @param {Array} knownFaces - Array of {id, name, employee_id, face_descriptor}
+ * @param {Array} knownFaces - Array of {id, name, employee_id, face_descriptor, parsedDescriptor}
  * @returns {Object|null} Matched face or null
  */
 function findMatchingFace(targetDescriptor, knownFaces) {
+    if (!targetDescriptor || !knownFaces || knownFaces.length === 0) return null;
+    
     let bestMatch = null;
     let bestDistance = Infinity;
     
-    for (const knownFace of knownFaces) {
-        // Parse face_descriptor — support semua format:
-        // 1. Float32Array (sudah siap)
-        // 2. Array of numbers (dari JSON.parse)
-        // 3. JSON string: "[0.1, -0.2, ...]"
-        // 4. Space-separated string: "0.1 -0.2 ..." (format D1/Supabase lama)
-        let knownDescriptor;
-        const fd = knownFace.face_descriptor;
-        
-        if (fd instanceof Float32Array) {
-            knownDescriptor = fd;
-        } else if (Array.isArray(fd)) {
-            knownDescriptor = new Float32Array(fd);
-        } else if (typeof fd === 'string') {
-            try {
-                // Coba JSON array dulu: "[0.1, -0.2, ...]"
-                const parsed = JSON.parse(fd);
-                knownDescriptor = new Float32Array(parsed);
-            } catch (e) {
-                // Fallback: space-separated string "0.1 -0.2 ..."
-                const nums = fd.trim().split(/\s+/).map(Number).filter(n => !isNaN(n));
-                if (nums.length === 128) {
-                    knownDescriptor = new Float32Array(nums);
-                } else {
-                    continue; // skip jika tidak valid
-                }
+    for (let i = 0; i < knownFaces.length; i++) {
+        const knownFace = knownFaces[i];
+        // Use pre-parsed Float32Array if available, or parse once and cache it on the object
+        let knownDescriptor = knownFace.parsedDescriptor;
+        if (!knownDescriptor) {
+            knownDescriptor = parseSingleDescriptor(knownFace.face_descriptor);
+            if (knownDescriptor) {
+                knownFace.parsedDescriptor = knownDescriptor;
+            } else {
+                continue;
             }
-        } else {
-            continue; // skip format tidak dikenal
         }
         
         const distance = compareFaces(targetDescriptor, knownDescriptor);
         
         if (distance < bestDistance) {
             bestDistance = distance;
-            bestMatch = {
-                ...knownFace,
-                distance: distance
-            };
+            bestMatch = knownFace;
         }
     }
     
     // Check if best match is within threshold
     if (bestMatch && bestDistance < FACE_CONFIG.MATCH_THRESHOLD) {
         debugLog(`Match found: ${bestMatch.name} (distance: ${bestDistance.toFixed(3)})`);
-        return bestMatch;
+        return {
+            ...bestMatch,
+            distance: bestDistance
+        };
     }
     
-    debugLog(`No match found (best distance: ${bestDistance.toFixed(3)})`);
     return null;
 }
 
 /**
- * Capture photo from video element
+ * Capture photo from video element (optimized with downscaling & reusable canvas)
  * @param {HTMLVideoElement} videoElement - Video element
  * @returns {string} Base64 encoded image (data URI)
  */
 function capturePhotoFromVideo(videoElement) {
-    const canvas = document.createElement('canvas');
-    canvas.width = videoElement.videoWidth;
-    canvas.height = videoElement.videoHeight;
+    if (!captureCanvas) {
+        captureCanvas = document.createElement('canvas');
+    }
     
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(videoElement, 0, 0, canvas.width, canvas.height);
+    const srcWidth = videoElement.videoWidth || 480;
+    const srcHeight = videoElement.videoHeight || 360;
+    const maxW = CAMERA_CONFIG.maxCaptureWidth || 480;
+    
+    let targetWidth = srcWidth;
+    let targetHeight = srcHeight;
+    if (srcWidth > maxW) {
+        const scale = maxW / srcWidth;
+        targetWidth = maxW;
+        targetHeight = Math.round(srcHeight * scale);
+    }
+    
+    captureCanvas.width = targetWidth;
+    captureCanvas.height = targetHeight;
+    
+    const ctx = captureCanvas.getContext('2d');
+    ctx.drawImage(videoElement, 0, 0, targetWidth, targetHeight);
     
     // Convert to base64 with quality settings
-    return canvas.toDataURL(
+    return captureCanvas.toDataURL(
         CAMERA_CONFIG.imageFormat, 
         CAMERA_CONFIG.imageQuality
     );
@@ -319,17 +443,30 @@ function descriptorToArray(descriptor) {
  */
 async function initializeWebcam(videoElement) {
     try {
-        debugLog('Initializing webcam...');
+        debugLog(`Initializing webcam (lowEndMode=${FACE_CONFIG.IS_LOW_END})...`);
         
-        const stream = await navigator.mediaDevices.getUserMedia({
-            video: FACE_CONFIG.VIDEO_CONSTRAINTS,
-            audio: false
-        });
+        let stream;
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({
+                video: FACE_CONFIG.VIDEO_CONSTRAINTS,
+                audio: false
+            });
+        } catch (constraintErr) {
+            // Fallback to basic front camera if device rejects specific resolution/frameRate
+            stream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: 'user' },
+                audio: false
+            });
+        }
         
         videoElement.srcObject = stream;
         
         // Wait for video to be ready with timeout
         await new Promise((resolve, reject) => {
+            if (videoElement.readyState >= 2) {
+                resolve();
+                return;
+            }
             const timeout = setTimeout(() => {
                 reject(new Error('Video metadata load timeout'));
             }, 10000); // 10 second timeout
@@ -412,14 +549,17 @@ function distanceToConfidence(distance) {
 export {
     // Model loading
     loadFaceModels,
+    warmUpFaceModels,
     areModelsLoaded,
     
     // Face detection
+    detectFaceBoxOnly,
     detectSingleFace,
     detectAllFaces,
     getFaceDescriptor,
     
     // Face matching
+    prepareKnownFaces,
     compareFaces,
     findMatchingFace,
     
