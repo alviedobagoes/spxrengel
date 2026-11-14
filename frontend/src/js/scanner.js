@@ -1,6 +1,6 @@
 /**
- * Scanner Page Logic
- * Auto-scan attendance with face recognition
+ * Scanner Page Logic & Tab Controller
+ * Auto-scan attendance with face recognition & Attendance Calendar integration
  */
 
 import { 
@@ -42,13 +42,23 @@ import {
     playErrorSound
 } from './audio.js';
 
+import {
+    initCalendarWidget,
+    renderCalendar,
+    setEmployee
+} from './calendar-widget.js';
+
 // DOM Elements
 let videoElement, canvasElement, faceGuide, faceGuideText;
-let loadingScreen, scannerScreen, errorScreen;
+let loadingScreen, scannerScreen, errorScreen, welcomeCard;
 let statusBanner, statusIcon, statusText, statusSubtext;
 let notificationElement, notificationContent, notificationIcon, notificationTitle, notificationName, notificationTime;
 let detectedCountElement, currentTimeElement, currentDateElement;
 let cameraIndicator, connectionIndicator;
+
+// Tab Navigation Elements
+let tabBtnScanner, tabBtnCalendar, viewScanner, viewCalendar;
+let topCurrentTime, topCurrentDate;
 
 // State
 let webcamStream = null;
@@ -58,27 +68,188 @@ let isScanning = false;
 let isCooldown = false;
 let currentMatch = null;
 let stabilityStartTime = null;
+let systemStarted = false;
+let activeTab = 'scanner'; // 'scanner' | 'calendar'
+let calendarInitialized = false;
 
 // Performance optimization: Frame skipping
 let frameCount = 0;
 const FRAME_SKIP = 3;  // Process every 3rd frame (reduces CPU usage by ~70%)
 let lastDetection = null;  // Cache last detection for skipped frames
 
+/**
+ * Initialize page & tabs
+ */
 async function init() {
     try {
         getDOMElements();
-        showInteractiveLoading('Klik tombol di bawah untuk memulai sistem absensi', true);
+        initHeaderClock();
+        initTabNavigation();
+        
+        // Handle URL hash routing
+        const hash = window.location.hash.toLowerCase();
+        if (hash === '#calendar' || hash === '#kalender') {
+            switchTab('calendar');
+        } else {
+            switchTab('scanner');
+        }
+        
     } catch (error) {
         errorLog('Initialization failed', error);
         showError(error.message);
     }
 }
 
+/**
+ * Initialize header real-time clock in WIB
+ */
+function initHeaderClock() {
+    function updateClock() {
+        const now = new Date();
+        const timeStr = now.toLocaleTimeString('id-ID', {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            timeZone: 'Asia/Jakarta',
+            hour12: false
+        }) + ' WIB';
+        
+        const dateStr = now.toLocaleDateString('id-ID', {
+            weekday: 'long',
+            day: 'numeric',
+            month: 'long',
+            year: 'numeric',
+            timeZone: 'Asia/Jakarta'
+        });
+        
+        if (topCurrentTime) topCurrentTime.textContent = timeStr;
+        if (topCurrentDate) topCurrentDate.textContent = dateStr;
+        
+        if (currentTimeElement) currentTimeElement.textContent = timeStr;
+        if (currentDateElement) currentDateElement.textContent = dateStr;
+    }
+    
+    updateClock();
+    setInterval(updateClock, 1000);
+}
+
+/**
+ * Initialize tab navigation between Menu 1 & Menu 2
+ */
+function initTabNavigation() {
+    tabBtnScanner?.addEventListener('click', () => switchTab('scanner'));
+    tabBtnCalendar?.addEventListener('click', () => switchTab('calendar'));
+    
+    // Quick action buttons
+    document.getElementById('btn-go-calendar')?.addEventListener('click', () => switchTab('calendar'));
+    document.getElementById('btn-start-scanner')?.addEventListener('click', () => {
+        if (!systemStarted) {
+            startSystem();
+        }
+    });
+    
+    // Hash change listener
+    window.addEventListener('hashchange', () => {
+        const hash = window.location.hash.toLowerCase();
+        if (hash === '#calendar' || hash === '#kalender') {
+            if (activeTab !== 'calendar') switchTab('calendar', false);
+        } else if (hash === '#scanner') {
+            if (activeTab !== 'scanner') switchTab('scanner', false);
+        }
+    });
+}
+
+/**
+ * Switch active menu tab
+ */
+export function switchTab(tabName, updateHash = true) {
+    activeTab = tabName;
+    
+    if (tabName === 'calendar') {
+        // Hide Scanner View, Show Calendar View
+        viewScanner?.classList.add('hidden');
+        viewCalendar?.classList.remove('hidden');
+        
+        // Tab buttons styling
+        tabBtnScanner?.classList.remove('bg-orange-600', 'text-white', 'shadow-lg', 'shadow-orange-600/30');
+        tabBtnScanner?.classList.add('text-gray-400', 'hover:text-white', 'hover:bg-gray-800');
+        
+        tabBtnCalendar?.classList.add('bg-orange-600', 'text-white', 'shadow-lg', 'shadow-orange-600/30');
+        tabBtnCalendar?.classList.remove('text-gray-400', 'hover:text-white', 'hover:bg-gray-800');
+        
+        // Pause webcam stream if active to save battery
+        pauseScanner();
+        
+        // Initialize or re-render calendar widget
+        if (!calendarInitialized) {
+            calendarInitialized = true;
+            initCalendarWidget();
+        } else {
+            renderCalendar();
+        }
+        
+        if (updateHash) {
+            history.replaceState(null, '', '#calendar');
+        }
+        
+    } else {
+        // Hide Calendar View, Show Scanner View
+        viewCalendar?.classList.add('hidden');
+        viewScanner?.classList.remove('hidden');
+        
+        // Tab buttons styling
+        tabBtnCalendar?.classList.remove('bg-orange-600', 'text-white', 'shadow-lg', 'shadow-orange-600/30');
+        tabBtnCalendar?.classList.add('text-gray-400', 'hover:text-white', 'hover:bg-gray-800');
+        
+        tabBtnScanner?.classList.add('bg-orange-600', 'text-white', 'shadow-lg', 'shadow-orange-600/30');
+        tabBtnScanner?.classList.remove('text-gray-400', 'hover:text-white', 'hover:bg-gray-800');
+        
+        // Resume webcam stream if previously started
+        if (systemStarted) {
+            resumeScanner();
+        }
+        
+        if (updateHash) {
+            history.replaceState(null, '', '#scanner');
+        }
+    }
+}
+
+/**
+ * Pause scanner camera & detection loop
+ */
+function pauseScanner() {
+    isScanning = false;
+    if (webcamStream) {
+        webcamStream.getVideoTracks().forEach(track => {
+            track.enabled = false;
+        });
+    }
+}
+
+/**
+ * Resume scanner camera & detection loop
+ */
+function resumeScanner() {
+    if (webcamStream) {
+        webcamStream.getVideoTracks().forEach(track => {
+            track.enabled = true;
+        });
+        if (!isScanning) {
+            isScanning = true;
+            scanLoop();
+        }
+    }
+}
+
+/**
+ * Start face recognition attendance system
+ */
 async function startSystem() {
     try {
-        // === PHASE 1: CAMERA PERMISSION FIRST! (Instant prompt) ===
-        // Minta izin kamera SEGERA agar user tidak menunggu lama
-        showInteractiveLoading('Meminta izin kamera... 10%', false);
+        systemStarted = true;
+        welcomeCard?.classList.add('hidden');
+        showLoadingState('Meminta izin kamera... 10%');
         
         let cameraStream;
         try {
@@ -86,37 +257,34 @@ async function startSystem() {
             debugLog('✓ Camera permission granted');
         } catch (e) {
             errorLog('Failed to get camera permission', e);
-            throw new Error('Gagal mengakses kamera. Pastikan izin kamera diizinkan di browser Anda.');
+            throw new Error('Gagal mengakses kamera. Pastikan izin kamera diizinkan pada browser Anda.');
         }
         
         videoElement.addEventListener('loadedmetadata', () => {
             resizeCanvas(canvasElement, videoElement);
         });
         
-        // === PHASE 2: PARALLEL LOADING (while camera is ready) ===
-        // Sekarang load semua komponen SETELAH izin kamera di-grant
-        showInteractiveLoading('Memuat komponen sistem... 30%', false);
-        
+        showLoadingState('Memuat model AI & data server... 35%');
         const startTime = performance.now();
         
         const [modelsResult, serverResult, hubResult, employeesResult] = await Promise.allSettled([
-            // Task 1: Load Face Models (paling lama ~6-10s)
+            // Task 1: Load Face Models
             loadFaceModels(),
             
-            // Task 2: Test Server (~1s)
+            // Task 2: Test Server
             testServerConnection(),
             
-            // Task 3: Load Hub Settings (~1s)
+            // Task 3: Load Hub Settings
             getHubLocation().catch(() => null),
             
-            // Task 4: Load Employees (~2s)
+            // Task 4: Load Employees
             (async () => {
                 await loadKnownFaces();
                 return knownFaces;
             })()
         ]);
         
-        showInteractiveLoading('Memproses data... 70%', false);
+        showLoadingState('Memproses data karyawan... 75%');
         
         // Check critical results
         if (modelsResult.status === 'rejected') {
@@ -135,7 +303,6 @@ async function startSystem() {
         hubSettings = hubResult.status === 'fulfilled' ? hubResult.value : null;
         
         // Initialize audio (non-blocking)
-        showInteractiveLoading('Inisialisasi audio... 85%', false);
         try {
             initAudio();
         } catch (e) {
@@ -148,12 +315,11 @@ async function startSystem() {
         const totalTime = performance.now() - startTime;
         console.log(`⚡ System loading: ${totalTime.toFixed(0)}ms`);
         
-        showInteractiveLoading('Finalisasi... 95%', false);
+        showLoadingState('Sistem siap... 100%');
         
-        // === PHASE 3: START SCANNER ===
+        // === START SCANNER ===
         showScanner();
         startScanning();
-        startClock();
         
         console.log(`✅ Scanner ready!`);
         
@@ -168,6 +334,7 @@ function getDOMElements() {
     canvasElement = document.getElementById('canvas');
     faceGuide = document.getElementById('face-guide');
     faceGuideText = document.getElementById('face-guide-text');
+    welcomeCard = document.getElementById('scanner-welcome-card');
     loadingScreen = document.getElementById('loading-screen');
     scannerScreen = document.getElementById('scanner-screen');
     errorScreen = document.getElementById('error-screen');
@@ -186,59 +353,29 @@ function getDOMElements() {
     currentDateElement = document.getElementById('current-date');
     cameraIndicator = document.getElementById('camera-indicator');
     connectionIndicator = document.getElementById('connection-indicator');
+    
+    // Tabs & Header
+    tabBtnScanner = document.getElementById('tab-btn-scanner');
+    tabBtnCalendar = document.getElementById('tab-btn-calendar');
+    viewScanner = document.getElementById('view-scanner');
+    viewCalendar = document.getElementById('view-calendar');
+    topCurrentTime = document.getElementById('top-current-time');
+    topCurrentDate = document.getElementById('top-current-date');
 }
 
-function showInteractiveLoading(message, showButton) {
+function showLoadingState(message) {
     const textEl = document.getElementById('loading-text');
     if (textEl) textEl.textContent = message;
-    
     loadingScreen?.classList.remove('hidden');
     scannerScreen?.classList.add('hidden');
     errorScreen?.classList.add('hidden');
-    
-    let actionBtn = document.getElementById('start-action-btn');
-    let noteEl = document.getElementById('start-action-note');
-    
-    if (showButton) {
-        if (!actionBtn) {
-            actionBtn = document.createElement('button');
-            actionBtn.id = 'start-action-btn';
-            actionBtn.className = 'mt-6 bg-blue-600 hover:bg-blue-700 text-white font-bold py-4 px-10 rounded-xl shadow-2xl transition-all duration-300 transform hover:scale-105 active:scale-95 text-lg cursor-pointer';
-            actionBtn.innerHTML = '👉 Klik disini untuk Absensi';
-            actionBtn.onclick = async () => {
-                actionBtn.disabled = true;
-                actionBtn.textContent = '⏳ Memuat...';
-                actionBtn.classList.add('opacity-50', 'cursor-not-allowed');
-                if (noteEl) noteEl.style.display = 'none';
-                await startSystem();
-            };
-            textEl?.parentElement?.appendChild(actionBtn);
-        } else {
-            actionBtn.style.display = 'inline-block';
-            actionBtn.disabled = false;
-            actionBtn.innerHTML = '👉 Klik disini untuk Absensi';
-            actionBtn.classList.remove('opacity-50', 'cursor-not-allowed');
-        }
-
-        if (!noteEl) {
-            noteEl = document.createElement('p');
-            noteEl.id = 'start-action-note';
-            noteEl.className = 'text-xs text-gray-400 mt-3 text-center max-w-xs mx-auto';
-            noteEl.textContent = '⚠️ Pastikan Anda memberi izin penggunaan kamera dan lokasi yang akurat.';
-            textEl?.parentElement?.appendChild(noteEl);
-        } else {
-            noteEl.style.display = 'block';
-        }
-    } else {
-        if (actionBtn) actionBtn.style.display = 'none';
-        if (noteEl) noteEl.style.display = 'none';
-    }
 }
 
 function showScanner() {
     loadingScreen?.classList.add('hidden');
     scannerScreen?.classList.remove('hidden');
     errorScreen?.classList.add('hidden');
+    welcomeCard?.classList.add('hidden');
     statusBanner?.classList.remove('hidden');
     updateStatus('ready');
 }
@@ -248,6 +385,7 @@ function showError(message) {
     if (errEl) errEl.textContent = message;
     loadingScreen?.classList.add('hidden');
     scannerScreen?.classList.add('hidden');
+    welcomeCard?.classList.add('hidden');
     errorScreen?.classList.remove('hidden');
 }
 
@@ -275,8 +413,8 @@ async function loadKnownFaces() {
 
 function startScanning() {
     isScanning = true;
-    frameCount = 0;  // Reset frame counter
-    lastDetection = null;  // Reset detection cache
+    frameCount = 0;
+    lastDetection = null;
     scanLoop();
 }
 
@@ -288,21 +426,11 @@ async function scanLoop() {
     try {
         let detection = null;
         
-        // Only run heavy face detection every FRAME_SKIP frames (performance optimization)
+        // Only run heavy face detection every FRAME_SKIP frames
         if (frameCount % FRAME_SKIP === 0) {
-            const detectionStart = performance.now();
             detection = await detectSingleFace(videoElement);
-            const detectionTime = performance.now() - detectionStart;
-            
-            // Log slow detections for monitoring
-            if (detectionTime > 150) {
-                console.warn(`⚠️ Slow face detection: ${detectionTime.toFixed(0)}ms`);
-            }
-            
-            // Cache detection for next frames
             lastDetection = detection;
         } else {
-            // Use cached detection for skipped frames (smooth UI without heavy computation)
             detection = lastDetection;
         }
         
@@ -314,7 +442,6 @@ async function scanLoop() {
             if (detectedCountElement) detectedCountElement.textContent = '1 wajah terdeteksi';
             updateFaceGuide(true, 'Wajah terdeteksi');
             
-            // Only perform face matching on actual detection frames (not cached)
             if (frameCount % FRAME_SKIP === 0 && !isCooldown) {
                 const match = findMatchingFace(detection.descriptor, knownFaces);
                 if (match) handleFaceMatch(match);
@@ -328,7 +455,10 @@ async function scanLoop() {
     } catch (error) {
         errorLog('Scan loop error', error);
     }
-    requestAnimationFrame(scanLoop);
+    
+    if (isScanning) {
+        requestAnimationFrame(scanLoop);
+    }
 }
 
 function handleFaceMatch(match) {
@@ -389,9 +519,7 @@ async function triggerAttendanceScan(match) {
                     return;
                 }
             } catch (gpsError) {
-                // ❌ JIKA GPS DITOLAK ATAU GAGAL, TOLAK ABSENSI SEKETIKA
                 errorLog('GPS permission denied or failed:', gpsError);
-                
                 showGPSErrorNotification(
                     `ABSEN GAGAL!\n\n` +
                     `Akses GPS/Lokasi wajib diaktifkan dan diizinkan pada browser untuk melakukan absensi.`
@@ -402,7 +530,7 @@ async function triggerAttendanceScan(match) {
                     isCooldown = false;
                     updateStatus('noFace');
                 }, 4000);
-                return; // STOP DI SINI, JANGAN LANJUT SUBMIT KE SERVER
+                return;
             }
         }
         
@@ -463,16 +591,44 @@ function updateStatus(status, name = '', detail = '') {
     }
 }
 
+/**
+ * Show success notification with on-time / late color coding
+ * - Hijau (Green) <= 06:30 WIB
+ * - Merah (Red) > 06:30 WIB
+ */
 function showSuccessNotification(data) {
     if (!notificationElement || !notificationContent) return;
     
     console.log('[Success Notification] User role:', data.role);
     
-    notificationContent.classList.remove('bg-red-600', 'bg-red-500');
-    notificationContent.classList.add('bg-green-500');
+    // Determine on-time vs late (Cutoff: 06:30 WIB)
+    const d = new Date(data.timestamp);
+    const timeStr = d.toLocaleTimeString('en-GB', { timeZone: 'Asia/Jakarta', hour12: false });
+    const isLate = timeStr > '06:30:00';
     
-    if (notificationIcon) notificationIcon.textContent = '✓';
-    if (notificationTitle) notificationTitle.textContent = 'Absen Berhasil!';
+    // Save employee identity to localStorage so Calendar selects this user automatically
+    if (data.employee_id) {
+        localStorage.setItem('spx_calendar_selected_employee', data.employee_id);
+        try {
+            setEmployee(data.employee_id);
+        } catch (e) {}
+    }
+    
+    // Apply colors based on 06:30 WIB cutoff
+    notificationContent.classList.remove('bg-green-500', 'bg-green-600', 'bg-red-500', 'bg-red-600', 'bg-rose-600');
+    
+    if (isLate) {
+        // 🔴 MERAH: Melebihi jam 06:30 WIB
+        notificationContent.classList.add('bg-rose-600');
+        if (notificationIcon) notificationIcon.textContent = '⚠️';
+        if (notificationTitle) notificationTitle.textContent = 'Absen Berhasil (Terlambat)';
+    } else {
+        // 🟢 HIJAU: Dibawah atau tepat jam 06:30 WIB
+        notificationContent.classList.add('bg-green-600');
+        if (notificationIcon) notificationIcon.textContent = '✓';
+        if (notificationTitle) notificationTitle.textContent = 'Absen Berhasil! (Tepat Waktu)';
+    }
+    
     if (notificationName) {
         notificationName.textContent = data.name;
         notificationName.classList.remove('text-yellow-300');
@@ -484,40 +640,55 @@ function showSuccessNotification(data) {
                     roleStr.includes('rider mitra') ||
                     roleStr.includes('rider plus');
     
-    console.log('[Rider Check] Role string:', roleStr);
-    console.log('[Rider Check] Is Rider:', isRider);
-    
     const needsWarning = data.role === 'Rider Dedicated' || data.role === 'Driver Dedicated';
     
+    let timeHtml = `
+        <div class="space-y-1">
+            <p class="font-bold text-lg text-white">${formatTime(data.timestamp)}</p>
+            <p class="text-xs font-semibold ${isLate ? 'text-rose-200' : 'text-emerald-100'}">
+                ${isLate ? '🔴 Terlambat: Melebihi jam 06:30 WIB' : '🟢 Tepat Waktu: Sebelum / Jam 06:30 WIB'}
+            </p>
+        </div>
+    `;
+    
     if (needsWarning) {
-        notificationTime.innerHTML = `
-            Clock ${data.scan_type} - ${formatTime(data.timestamp)}
-            <br>
-            <span class="text-yellow-300 font-bold mt-1 block">
+        timeHtml += `
+            <span class="text-yellow-300 font-bold mt-2 block text-xs bg-black/30 rounded-lg p-2">
                 ⚠️ Jangan Lupa Clock in di Aplikasi Driver!
             </span>
         `;
-    } else {
-        notificationTime.textContent = `Clock ${data.scan_type} - ${formatTime(data.timestamp)}`;
     }
-    notificationTime.classList.remove('text-lg', 'font-bold');
+    
+    if (notificationTime) {
+        notificationTime.innerHTML = timeHtml;
+    }
+    
+    // Shortcut button to Calendar
+    const calBtn = document.getElementById('notification-calendar-btn');
+    if (calBtn) {
+        calBtn.onclick = () => {
+            notificationContent.style.transform = 'scale(0)';
+            setTimeout(() => {
+                notificationElement.classList.add('hidden');
+                switchTab('calendar');
+            }, 200);
+        };
+    }
     
     notificationElement.classList.remove('hidden');
     notificationContent.style.transform = 'scale(1)';
     
     // Show popup and redirect for Rider roles
     if (isRider) {
-        console.log('[Rider Check] Will show popup in 1.5s');
+        console.log('[Rider Check] Will show pretrip popup in 1.8s');
         setTimeout(() => {
             showRiderPretripPopup(data);
-        }, 1500); // Show popup after notification
+        }, 1800);
     } else {
-        console.log('[Rider Check] Not a rider, normal notification');
-        // Normal notification hide for non-Rider
         setTimeout(() => {
             notificationContent.style.transform = 'scale(0)';
             setTimeout(() => notificationElement.classList.add('hidden'), 300);
-        }, needsWarning ? 5000 : 3000);
+        }, needsWarning ? 6000 : 4500);
     }
 }
 
@@ -535,43 +706,43 @@ function showRiderPretripPopup(data) {
         }, 300);
     }
     
-    // Create popup overlay
     const popup = document.createElement('div');
     popup.id = 'rider-pretrip-popup';
-    popup.className = 'fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-50';
+    popup.className = 'fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50 p-4';
     popup.style.animation = 'fadeIn 0.3s ease-in-out';
     
     popup.innerHTML = `
-        <div class="bg-white rounded-2xl p-8 max-w-md mx-4 text-center shadow-2xl transform transition-all" 
+        <div class="bg-gray-800 border border-gray-700 rounded-3xl p-6 sm:p-8 max-w-md w-full text-center shadow-2xl transform transition-all" 
              style="animation: slideUp 0.3s ease-out;">
-            <div class="mb-6">
-                <div class="text-6xl mb-4">⚠️</div>
-                <h2 class="text-2xl font-bold text-gray-800 mb-2">Penting untuk ${data.role}!</h2>
-                <p class="text-lg text-red-600 font-bold mb-4">
+            <div class="mb-5">
+                <div class="text-5xl mb-3">📋</div>
+                <h2 class="text-xl sm:text-2xl font-black text-white mb-2">Penting untuk ${data.role}!</h2>
+                <p class="text-sm font-bold text-rose-400 mb-3 bg-rose-950/40 border border-rose-500/40 rounded-xl p-3">
                     AGAR TIDAK ADA POTONGAN<br>
                     WAJIB ISI PRETRIP SEBELUM AT
                 </p>
-                <p class="text-sm text-gray-600 mb-2">
+                <p class="text-xs text-gray-300">
                     Anda akan diarahkan ke form Pre-Trip dalam
                 </p>
-                <p id="countdown-timer" class="text-4xl font-bold text-blue-600">5</p>
-                <p class="text-xs text-gray-500 mt-2">detik</p>
+                <p id="countdown-timer" class="text-4xl font-black text-orange-500 my-2">5</p>
+                <p class="text-[11px] text-gray-400">detik</p>
             </div>
             
-            <button id="goto-pretrip-btn" 
-                    class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-4 px-6 rounded-lg transition-all transform hover:scale-105 shadow-lg">
-                📋 Isi Pre-Trip Sekarang
-            </button>
-            
-            <button id="close-popup-btn" 
-                    class="w-full mt-3 bg-gray-300 hover:bg-gray-400 text-gray-800 font-semibold py-2 px-4 rounded-lg transition-all">
-                Nanti Saja
-            </button>
+            <div class="space-y-2">
+                <button id="goto-pretrip-btn" 
+                        class="w-full bg-gradient-to-r from-orange-600 to-orange-500 hover:from-orange-500 hover:to-orange-400 text-white font-bold py-3.5 px-6 rounded-xl transition-all transform hover:scale-[1.02] active:scale-[0.98] shadow-lg shadow-orange-600/30 text-sm">
+                    📋 Isi Pre-Trip Sekarang
+                </button>
+                
+                <button id="close-popup-btn" 
+                        class="w-full bg-gray-700 hover:bg-gray-600 text-gray-200 hover:text-white font-semibold py-2.5 px-4 rounded-xl text-xs transition">
+                    Nanti Saja (Kembali ke Sistem)
+                </button>
+            </div>
         </div>
     `;
     
     document.body.appendChild(popup);
-    console.log('[Popup] Popup element added to DOM');
     
     const googleFormUrl = 'https://docs.google.com/forms/d/e/1FAIpQLSfY3Ne0kfEQqMyYIwOJGwArmMUqiU-1nnD78OFi1BzjL2JTFQ/viewform';
     
@@ -596,56 +767,29 @@ function showRiderPretripPopup(data) {
     const closeBtn = document.getElementById('close-popup-btn');
     
     if (gotoBtn) {
-        console.log('[Popup] Goto button found, adding listener');
         gotoBtn.addEventListener('click', () => {
-            console.log('[Popup] Goto button clicked, redirecting immediately...');
             clearInterval(countdownInterval);
             window.location.href = googleFormUrl;
         });
     }
     
     if (closeBtn) {
-        console.log('[Popup] Close button found, adding listener');
         closeBtn.addEventListener('click', () => {
-            console.log('[Popup] Close button clicked, canceling redirect');
             clearInterval(countdownInterval);
             popup.style.animation = 'fadeOut 0.3s ease-in-out';
             setTimeout(() => {
                 popup.remove();
-                // Resume scanner
                 isCooldown = false;
                 updateStatus('ready');
             }, 300);
         });
     }
-    
-    // Add CSS animations
-    if (!document.getElementById('popup-animations')) {
-        const style = document.createElement('style');
-        style.id = 'popup-animations';
-        style.textContent = `
-            @keyframes fadeIn {
-                from { opacity: 0; }
-                to { opacity: 1; }
-            }
-            @keyframes fadeOut {
-                from { opacity: 1; }
-                to { opacity: 0; }
-            }
-            @keyframes slideUp {
-                from { transform: translateY(50px); opacity: 0; }
-                to { transform: translateY(0); opacity: 1; }
-            }
-        `;
-        document.head.appendChild(style);
-        console.log('[Popup] CSS animations added');
-    }
 }
 
 function showErrorNotification(message) {
     if (!notificationContent || !notificationElement) return;
-    notificationContent.classList.remove('bg-green-500');
-    notificationContent.classList.add('bg-red-500');
+    notificationContent.classList.remove('bg-green-500', 'bg-green-600', 'bg-rose-600');
+    notificationContent.classList.add('bg-red-600');
     if (notificationIcon) notificationIcon.textContent = '✕';
     if (notificationTitle) notificationTitle.textContent = 'Absen Gagal';
     if (notificationName) notificationName.textContent = '';
@@ -660,8 +804,8 @@ function showErrorNotification(message) {
         notificationContent.style.transform = 'scale(0)';
         setTimeout(() => {
             notificationElement.classList.add('hidden');
-            notificationContent.classList.remove('bg-red-500');
-            notificationContent.classList.add('bg-green-500');
+            notificationContent.classList.remove('bg-red-600');
+            notificationContent.classList.add('bg-green-600');
             if (notificationIcon) notificationIcon.textContent = '✓';
         }, 300);
     }, 4000);
@@ -670,7 +814,7 @@ function showErrorNotification(message) {
 function showGPSErrorNotification(message) {
     if (!notificationContent || !notificationElement) return;
     
-    notificationContent.classList.remove('bg-green-500');
+    notificationContent.classList.remove('bg-green-500', 'bg-green-600', 'bg-rose-600');
     notificationContent.classList.add('bg-red-600');
     
     if (notificationIcon) {
@@ -683,7 +827,7 @@ function showGPSErrorNotification(message) {
     
     if (notificationTime) {
         notificationTime.innerHTML = message.replace(/\n/g, '<br>');
-        notificationTime.classList.add('text-lg', 'font-bold');
+        notificationTime.classList.add('text-sm', 'font-bold');
     }
     
     notificationElement.classList.remove('hidden');
@@ -694,13 +838,13 @@ function showGPSErrorNotification(message) {
         setTimeout(() => {
             notificationElement.classList.add('hidden');
             notificationContent.classList.remove('bg-red-600');
-            notificationContent.classList.add('bg-green-500');
+            notificationContent.classList.add('bg-green-600');
             if (notificationIcon) {
                 notificationIcon.textContent = '✓';
                 notificationIcon.classList.remove('animate-pulse');
             }
             if (notificationTime) {
-                notificationTime.classList.remove('text-lg', 'font-bold');
+                notificationTime.classList.remove('text-sm', 'font-bold');
             }
         }, 300);
     }, 5000);
@@ -718,27 +862,10 @@ function formatTime(isoTimestamp) {
     return date.toLocaleTimeString('id-ID', {
         hour: '2-digit',
         minute: '2-digit',
+        second: '2-digit',
         timeZone: 'Asia/Jakarta',
         hour12: false
     }) + ' WIB';
-}
-
-function startClock() {
-    function updateClock() {
-        const now = new Date();
-        // Explicit WIB (Asia/Jakarta) — tidak bergantung timezone device
-        const wibTime = now.toLocaleString('en-US', { timeZone: 'Asia/Jakarta' });
-        const wibDate = new Date(wibTime);
-        const hours = String(wibDate.getHours()).padStart(2, '0');
-        const minutes = String(wibDate.getMinutes()).padStart(2, '0');
-        const seconds = String(wibDate.getSeconds()).padStart(2, '0');
-        if (currentTimeElement) currentTimeElement.textContent = `${hours}:${minutes}:${seconds}`;
-        
-        const options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', timeZone: 'Asia/Jakarta' };
-        if (currentDateElement) currentDateElement.textContent = now.toLocaleDateString('id-ID', options);
-    }
-    updateClock();
-    setInterval(updateClock, 1000);
 }
 
 window.addEventListener('beforeunload', () => {
