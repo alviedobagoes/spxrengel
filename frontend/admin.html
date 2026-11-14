@@ -14,10 +14,10 @@
     
     <style>
         .sidebar {
-            transition: transform 0.3s ease-in-out;
+            transition: transform 0.3s ease-in-out, margin-left 0.3s cubic-bezier(0.4, 0, 0.2, 1);
         }
         
-        /* Mobile sidebar styles */
+        /* Mobile sidebar styles (< 768px) */
         @media (max-width: 767px) {
             .sidebar {
                 position: fixed;
@@ -33,11 +33,15 @@
             }
         }
         
-        /* Desktop - sidebar always visible */
+        /* Desktop sidebar styles (>= 768px) */
         @media (min-width: 768px) {
             .sidebar {
                 position: relative;
-                transform: translateX(0) !important;
+                transform: none;
+            }
+            
+            .sidebar.sidebar-collapsed {
+                margin-left: -16rem; /* Hides 16rem/256px (w-64) sidebar */
             }
         }
         
@@ -89,7 +93,7 @@
         <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
         
         <!-- Sidebar -->
-        <aside id="mobile-sidebar" class="sidebar w-64 bg-gradient-to-b from-blue-800 to-blue-900 text-white flex flex-col">
+        <aside id="mobile-sidebar" class="sidebar w-64 flex-shrink-0 bg-gradient-to-b from-blue-800 to-blue-900 text-white flex flex-col">
             
             <!-- Logo -->
             <div class="p-6 border-b border-blue-700">
@@ -337,9 +341,9 @@
                         </div>
                     </div>
                     
-                    <!-- Calendar Widget Section in Admin Dashboard -->
-                    <div id="admin-calendar-widget-section" class="mt-8 mb-8">
-                        <div id="admin-calendar-widget-container"></div>
+                    <!-- Calendar Widget Section in Admin Dashboard (Full Width) -->
+                    <div id="admin-calendar-widget-section" class="w-full mt-8 mb-8">
+                        <div id="admin-calendar-widget-container" class="w-full"></div>
                     </div>
                     
                 </div>
@@ -1488,7 +1492,7 @@
     <!-- JavaScript Modules -->
     <!-- html2canvas for export to image -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-    <script type="module" src="src/js/admin.js?v=2026111405"></script>
+    <script type="module" src="src/js/admin.js?v=2026111406"></script>
     
 </body>
 </html>

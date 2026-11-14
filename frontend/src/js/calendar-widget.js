@@ -12,7 +12,7 @@
  */
 
 import { API_CONFIG, debugLog, errorLog } from './config.js';
-import { getAllEmployeesData, getAllUsers, getAttendanceRecords } from './api.js';
+import { getAllEmployeesData, getAllUsers, getAttendanceRecords, getRosterByDateRange } from './api.js';
 
 // Cutoff time configurations in WIB
 const CUTOFF_STANDARD_TIME = '06:30:00'; // 06:30:00 WIB
@@ -71,6 +71,7 @@ let myEmployeeId = null; // Stored personal employee ID
 let currentEmployee = null; // { employee_id, name, role, ... }
 let allEmployees = [];
 let monthlyRecordsCache = new Map(); // key: 'YYYY-MM' -> records
+let monthlyRosterCache = new Map(); // key: 'YYYY-MM' -> roster entries
 let isLoading = false;
 let currentModalDateStr = null;
 
@@ -253,15 +254,16 @@ function renderCalendarSkeleton(container) {
     const loadingId = isAdm ? 'admin-calendar-loading-bar' : 'calendar-loading-bar';
     const contentId = isAdm ? 'admin-calendar-main-content' : 'calendar-main-content';
     const modalId = isAdm ? 'admin-calendar-modal-container' : 'calendar-modal-container';
+    const containerClass = isAdm ? 'w-full space-y-4' : 'max-w-7xl mx-auto p-2 sm:p-4 space-y-4';
     
     container.innerHTML = `
-        <div class="max-w-7xl mx-auto p-2 sm:p-4 space-y-4">
+        <div class="${containerClass}">
             <div id="${loadingId}" class="hidden">
                 <div class="h-1 w-full bg-gray-700 overflow-hidden rounded">
                     <div class="animate-pulse h-full bg-orange-500 w-1/2"></div>
                 </div>
             </div>
-            <div id="${contentId}"></div>
+            <div id="${contentId}" class="w-full"></div>
             <div id="${modalId}"></div>
         </div>
     `;
@@ -307,11 +309,11 @@ function findEmployeeById(idStr) {
 }
 
 /**
- * Fetch records for a given month
+ * Fetch records and roster schedule for a given month
  */
 async function fetchMonthRecords(year, month, forceRefresh = false) {
     const cacheKey = `${year}-${String(month).padStart(2, '0')}`;
-    if (!forceRefresh && monthlyRecordsCache.has(cacheKey)) {
+    if (!forceRefresh && monthlyRecordsCache.has(cacheKey) && monthlyRosterCache.has(cacheKey)) {
         return monthlyRecordsCache.get(cacheKey);
     }
     
@@ -321,9 +323,20 @@ async function fetchMonthRecords(year, month, forceRefresh = false) {
         const startDate = `${year}-${String(month).padStart(2, '0')}-01`;
         const endDate = `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
         
-        const records = await getAttendanceRecords(startDate, endDate);
+        const [records, roster] = await Promise.all([
+            getAttendanceRecords(startDate, endDate).catch(err => {
+                errorLog(`Failed to fetch records for ${cacheKey}`, err);
+                return [];
+            }),
+            getRosterByDateRange(startDate, endDate).catch(err => {
+                console.warn(`Failed to fetch roster for ${cacheKey}`, err);
+                return [];
+            })
+        ]);
+        
         monthlyRecordsCache.set(cacheKey, records || []);
-        debugLog(`Calendar fetched ${records ? records.length : 0} records for ${cacheKey}`);
+        monthlyRosterCache.set(cacheKey, roster || []);
+        debugLog(`Calendar fetched ${records ? records.length : 0} records & ${roster ? roster.length : 0} roster entries for ${cacheKey}`);
         return records || [];
     } catch (error) {
         errorLog(`Failed to fetch records for ${cacheKey}`, error);
@@ -331,6 +344,32 @@ async function fetchMonthRecords(year, month, forceRefresh = false) {
     } finally {
         showCalendarLoading(false);
     }
+}
+
+/**
+ * Group monthly roster entries by date and employee ID
+ */
+function getMonthlyRosterMap(cacheKey) {
+    const rawRoster = monthlyRosterCache.get(cacheKey) || [];
+    const rosterByDate = new Map();
+    
+    rawRoster.forEach(entry => {
+        if (!entry || !entry.date) return;
+        const dateStr = entry.date.split('T')[0];
+        if (!rosterByDate.has(dateStr)) {
+            rosterByDate.set(dateStr, new Map());
+        }
+        const dayMap = rosterByDate.get(dateStr);
+        const empIdClean = String(entry.employee_id || '').trim().toLowerCase();
+        if (empIdClean) {
+            dayMap.set(empIdClean, entry);
+        }
+        if (entry.employee_name) {
+            const nameClean = String(entry.employee_name).trim().toLowerCase();
+            dayMap.set(`name:${nameClean}`, entry);
+        }
+    });
+    return rosterByDate;
 }
 
 /**
@@ -395,18 +434,34 @@ function getPersonalProcessedData() {
         }
     });
     
-    // Monthly stats
+    // Monthly stats with Roster schedule sync
     const wibToday = getWIBDateParts();
+    const rawRoster = monthlyRosterCache.get(cacheKey) || [];
+    const myRosteredDates = new Set();
+    rawRoster.forEach(r => {
+        if (!r || !r.date) return;
+        const empId = String(r.employee_id || '').trim().toLowerCase();
+        const empName = String(r.employee_name || '').trim().toLowerCase();
+        const myName = currentEmployee ? String(currentEmployee.name || '').trim().toLowerCase() : '';
+        if (empId === myIdClean || (myName && empName === myName)) {
+            myRosteredDates.add(r.date.split('T')[0]);
+        }
+    });
+
     let stats = {
         totalDays: daysInMonth,
         presentDays: 0,
         onTimeDays: 0,
         lateDays: 0,
         absentDays: 0,
+        offDays: 0,
         punctualityPercent: 0
     };
     
     Object.values(byDate).forEach(dayObj => {
+        const isRostered = myRosteredDates.has(dayObj.dateStr);
+        dayObj.isRostered = isRostered;
+        
         if (dayObj.record) {
             stats.presentDays++;
             if (dayObj.record.parsed.isLate) {
@@ -415,9 +470,24 @@ function getPersonalProcessedData() {
                 stats.onTimeDays++;
             }
         } else {
-            // Count as absent if the date has passed or is today
-            if (dayObj.dateStr <= wibToday.dateStr) {
-                stats.absentDays++;
+            // Jika tidak ada di roster, dianggap OFF (Libur)
+            if (!isRostered) {
+                dayObj.isOff = true;
+                dayObj.statusKey = 'OFF';
+                stats.offDays++;
+            } else {
+                // Ada di roster tapi tidak hadir
+                if (dayObj.dateStr < wibToday.dateStr) {
+                    dayObj.isAbsent = true;
+                    dayObj.statusKey = 'MANGKIR';
+                    stats.absentDays++;
+                } else if (dayObj.dateStr === wibToday.dateStr) {
+                    dayObj.isPending = true;
+                    dayObj.statusKey = 'PENDING';
+                } else {
+                    dayObj.isUpcoming = true;
+                    dayObj.statusKey = 'UPCOMING';
+                }
             }
         }
     });
@@ -526,15 +596,47 @@ function buildCalendarGridHtml(byDate, daysInMonth, wibToday) {
                 `;
             }
         } else {
-            // ⚪ ABU-ABU: Tidak ada absensi
-            cellClass = 'bg-gray-800/35 border border-gray-700/50 hover:border-gray-500 hover:bg-gray-800/60 text-gray-400';
-            statusBadgeHtml = `
-                <div class="mt-2 text-center">
-                    <span class="inline-block text-[11px] sm:text-xs text-gray-500 font-medium italic">
-                        ⚪ Tidak Absen
-                    </span>
-                </div>
-            `;
+            if (dayData.isOff) {
+                // ⚪ ABU-ABU: Jadwal Libur / OFF (Tidak ada di roster)
+                cellClass = 'bg-gray-800/35 border border-gray-700/50 hover:border-gray-500 hover:bg-gray-800/60 text-gray-400';
+                statusBadgeHtml = `
+                    <div class="mt-2 text-center">
+                        <span class="inline-block text-[10px] sm:text-xs text-gray-400 font-semibold">
+                            ⚪ Libur / OFF
+                        </span>
+                    </div>
+                `;
+            } else if (dayData.isAbsent) {
+                // ⚠️ KUNING/AMBER: Terjadwal di roster tapi mangkir
+                cellClass = 'bg-amber-950/30 border border-amber-600/60 hover:border-amber-400 hover:bg-amber-900/40 text-amber-300';
+                statusBadgeHtml = `
+                    <div class="mt-2 text-center">
+                        <span class="inline-block text-[10px] sm:text-xs text-amber-400 font-bold">
+                            ⚠️ Tidak Hadir
+                        </span>
+                    </div>
+                `;
+            } else if (dayData.isPending) {
+                // 🟡 PENDING: Hari ini belum absen
+                cellClass = 'bg-yellow-950/30 border border-yellow-600/60 hover:border-yellow-400 hover:bg-yellow-900/40 text-yellow-300';
+                statusBadgeHtml = `
+                    <div class="mt-2 text-center">
+                        <span class="inline-block text-[10px] sm:text-xs text-yellow-400 font-bold">
+                            🟡 Belum Absen
+                        </span>
+                    </div>
+                `;
+            } else {
+                // ⚪ NETRAL: Tidak ada absensi / Mendatang
+                cellClass = 'bg-gray-800/35 border border-gray-700/50 hover:border-gray-500 hover:bg-gray-800/60 text-gray-400';
+                statusBadgeHtml = `
+                    <div class="mt-2 text-center">
+                        <span class="inline-block text-[11px] sm:text-xs text-gray-500 font-medium italic">
+                            ⚪ ${dayData.isUpcoming ? '📅 Terjadwal' : 'Tidak Ada Absensi'}
+                        </span>
+                    </div>
+                `;
+            }
         }
         
         const todayBadge = isToday ? `
@@ -858,9 +960,17 @@ function renderPersonalCalendarView(container) {
 /**
  * Compute monthly attendance data aggregated for a role (or ALL employees)
  */
+/**
+ * Compute monthly attendance data aggregated for a role (or ALL employees)
+ * Synchronized with Roster schedule:
+ * - Employee NOT in roster on date -> considered OFF (Libur)
+ * - Employee in roster + clocked in -> Hadir (Tepat / Terlambat)
+ * - Employee in roster + NO clock in -> Mangkir / Belum Hadir
+ */
 function getAdminRoleDataForMonth(roleName = 'ALL') {
     const cacheKey = `${currentYear}-${String(currentMonth).padStart(2, '0')}`;
     const rawRecords = monthlyRecordsCache.get(cacheKey) || [];
+    const rosterByDate = getMonthlyRosterMap(cacheKey);
     const daysInMonth = new Date(currentYear, currentMonth, 0).getDate();
     const wibToday = getWIBDateParts();
     
@@ -886,7 +996,7 @@ function getAdminRoleDataForMonth(roleName = 'ALL') {
         }
         
         const dayMap = recordsByDate.get(dateStr);
-        const empIdClean = (rec.employee_id || rec.user_id || '').toLowerCase();
+        const empIdClean = String(rec.employee_id || rec.user_id || '').trim().toLowerCase();
         if (!empIdClean) return;
         
         const existing = dayMap.get(empIdClean);
@@ -899,48 +1009,92 @@ function getAdminRoleDataForMonth(roleName = 'ALL') {
         }
     });
     
-    // Compute day-by-day status for roleEmployees
+    // Compute day-by-day status for roleEmployees with Roster schedule sync
     const byDate = {};
     let totalMonthOnTime = 0;
     let totalMonthLate = 0;
-    let totalMonthAbsent = 0;
+    let totalMonthMangkir = 0;
+    let totalMonthOff = 0;
     let totalMonthPresent = 0;
     
     for (let day = 1; day <= daysInMonth; day++) {
         const dateStr = `${currentYear}-${String(currentMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
         const dayMap = recordsByDate.get(dateStr) || new Map();
+        const dayRoster = rosterByDate.get(dateStr) || new Map();
+        const isDayRostered = (dayRoster.size > 0);
         const isPastOrToday = (dateStr <= wibToday.dateStr);
         
         const onTimeEmployees = [];
         const lateEmployees = [];
-        const absentEmployees = [];
+        const mangkirEmployees = [];
+        const offEmployees = [];
         
         roleEmployees.forEach(emp => {
-            const empIdClean = (emp.employee_id || emp.user_id || '').toLowerCase();
+            const empIdClean = String(emp.employee_id || emp.user_id || '').trim().toLowerCase();
+            const nameClean = String(emp.name || '').trim().toLowerCase();
             const record = dayMap.get(empIdClean) || null;
             
+            // Check roster schedule: by ID or fallback by name
+            const rosterEntry = dayRoster.get(empIdClean) || dayRoster.get(`name:${nameClean}`) || null;
+            const isScheduledInRoster = (rosterEntry !== null);
+            
             if (record) {
-                // Evaluate late status with the employee's role
+                // Employee clocked in
                 const parsed = parseTimestampWIB(record.timestamp, emp.role);
                 const diffDesc = calculateTimeDiffDescription(parsed.timeStr, emp.role);
+                const isWorkedOnOFF = isDayRostered && !isScheduledInRoster;
+                
                 const item = {
                     employee: emp,
                     record: {
                         ...record,
                         parsed,
-                        diffDesc
-                    }
+                        diffDesc,
+                        rosterEntry,
+                        isScheduledInRoster,
+                        isWorkedOnOFF
+                    },
+                    statusKey: parsed.isLate ? 'LATE' : 'ON_TIME'
                 };
+                
                 if (parsed.isLate) {
                     lateEmployees.push(item);
                 } else {
                     onTimeEmployees.push(item);
                 }
             } else {
-                absentEmployees.push({
-                    employee: emp,
-                    record: null
-                });
+                // Employee did NOT clock in
+                if (isScheduledInRoster) {
+                    // Scheduled in roster but no clock-in
+                    let statusKey = 'MANGKIR';
+                    let statusLabel = 'Tidak Hadir';
+                    if (dateStr === wibToday.dateStr) {
+                        statusKey = 'PENDING';
+                        statusLabel = 'Belum Absen';
+                    } else if (dateStr > wibToday.dateStr) {
+                        statusKey = 'UPCOMING';
+                        statusLabel = 'Terjadwal';
+                    }
+                    
+                    mangkirEmployees.push({
+                        employee: emp,
+                        record: null,
+                        rosterEntry,
+                        isScheduledInRoster: true,
+                        statusKey,
+                        statusLabel
+                    });
+                } else {
+                    // NOT in roster on this date -> considered OFF (Libur)!
+                    offEmployees.push({
+                        employee: emp,
+                        record: null,
+                        rosterEntry: null,
+                        isScheduledInRoster: false,
+                        statusKey: 'OFF',
+                        statusLabel: 'OFF (Libur)'
+                    });
+                }
             }
         });
         
@@ -951,15 +1105,18 @@ function getAdminRoleDataForMonth(roleName = 'ALL') {
             dayNumber: day,
             onTimeEmployees,
             lateEmployees,
-            absentEmployees,
+            mangkirEmployees,
+            offEmployees,
             totalPresent,
-            totalRoleEmployees: roleEmployees.length
+            totalRoleEmployees: roleEmployees.length,
+            dayRosterCount: dayRoster.size
         };
         
         if (isPastOrToday) {
             totalMonthOnTime += onTimeEmployees.length;
             totalMonthLate += lateEmployees.length;
-            totalMonthAbsent += absentEmployees.length;
+            totalMonthMangkir += mangkirEmployees.filter(m => m.statusKey === 'MANGKIR' || m.statusKey === 'PENDING').length;
+            totalMonthOff += offEmployees.length;
             totalMonthPresent += totalPresent;
         }
     }
@@ -972,7 +1129,8 @@ function getAdminRoleDataForMonth(roleName = 'ALL') {
         totalDays: daysInMonth,
         onTimeCount: totalMonthOnTime,
         lateCount: totalMonthLate,
-        absentCount: totalMonthAbsent,
+        mangkirCount: totalMonthMangkir,
+        offCount: totalMonthOff,
         totalPresent: totalMonthPresent,
         punctualityPercent,
         totalEmployees: roleEmployees.length
@@ -987,7 +1145,7 @@ function getAdminRoleDataForMonth(roleName = 'ALL') {
 }
 
 /**
- * Build 7-day monthly grid HTML for Admin View (1 theme with admin dashboard)
+ * Build 7-day monthly grid HTML for Admin View (Full width, unified theme)
  */
 function buildAdminCalendarGridHtml(byDate, daysInMonth, wibToday) {
     const firstDayDate = new Date(Date.UTC(currentYear, currentMonth - 1, 1, 12, 0, 0));
@@ -1014,17 +1172,22 @@ function buildAdminCalendarGridHtml(byDate, daysInMonth, wibToday) {
         const isToday = (dateStr === wibToday.dateStr);
         const onTimeCount = dayData.onTimeEmployees?.length || 0;
         const lateCount = dayData.lateEmployees?.length || 0;
-        const absentCount = dayData.absentEmployees?.length || 0;
+        const mangkirCount = dayData.mangkirEmployees?.length || 0;
+        const offCount = dayData.offEmployees?.length || 0;
         const totalPresent = dayData.totalPresent || 0;
         
         let cellBgClass = 'bg-white hover:bg-blue-50/60 border-gray-200';
         let statusBadgeHtml = '';
         
-        if (totalPresent > 0) {
-            if (lateCount === 0) {
-                cellBgClass = 'bg-emerald-50/30 hover:bg-emerald-50 border-emerald-200';
-            } else {
+        if (totalPresent > 0 || mangkirCount > 0 || offCount > 0) {
+            if (lateCount > 0) {
                 cellBgClass = 'bg-rose-50/30 hover:bg-rose-50 border-rose-200';
+            } else if (onTimeCount > 0) {
+                cellBgClass = 'bg-emerald-50/30 hover:bg-emerald-50 border-emerald-200';
+            } else if (mangkirCount > 0 && dateStr <= wibToday.dateStr) {
+                cellBgClass = 'bg-amber-50/30 hover:bg-amber-50 border-amber-200';
+            } else {
+                cellBgClass = 'bg-white hover:bg-gray-50 border-gray-200';
             }
             
             statusBadgeHtml = `
@@ -1039,9 +1202,14 @@ function buildAdminCalendarGridHtml(byDate, daysInMonth, wibToday) {
                             🔴 ${lateCount} Terlambat
                         </span>
                     ` : ''}
-                    ${absentCount > 0 && dateStr <= wibToday.dateStr ? `
+                    ${mangkirCount > 0 && dateStr <= wibToday.dateStr ? `
+                        <span class="inline-flex items-center px-1.5 py-0.5 rounded font-bold ${dateStr === wibToday.dateStr ? 'bg-yellow-100 text-yellow-800 border border-yellow-200' : 'bg-amber-100 text-amber-800 border border-amber-200'}">
+                            ${dateStr === wibToday.dateStr ? `🟡 ${mangkirCount} Belum` : `⚠️ ${mangkirCount} Mangkir`}
+                        </span>
+                    ` : ''}
+                    ${offCount > 0 ? `
                         <span class="inline-flex items-center px-1.5 py-0.5 rounded font-medium bg-gray-100 text-gray-600 border border-gray-200">
-                            ⚪ ${absentCount} Belum
+                            ⚪ ${offCount} Off
                         </span>
                     ` : ''}
                 </div>
@@ -1049,7 +1217,7 @@ function buildAdminCalendarGridHtml(byDate, daysInMonth, wibToday) {
         } else {
             statusBadgeHtml = `
                 <div class="mt-2 text-center">
-                    <span class="text-[11px] text-gray-400 italic">⚪ Tidak Ada Absen</span>
+                    <span class="text-[11px] text-gray-400 italic">⚪ Tidak Ada Jadwal</span>
                 </div>
             `;
         }
@@ -1088,8 +1256,7 @@ function buildAdminCalendarGridHtml(byDate, daysInMonth, wibToday) {
 }
 
 /**
- * Render Admin Calendar View
- * Unified with admin dashboard theme (1 screen, clean light theme, role-filtered hub calendar)
+ * Render Admin Calendar View (Full width, native dashboard theme)
  */
 function renderAdminCalendarView(container) {
     const monthName = MONTH_NAMES_ID[currentMonth - 1];
@@ -1104,7 +1271,7 @@ function renderAdminCalendarView(container) {
     const cutoffDisplay = isMitraRole ? '12:00 WIB' : '06:30 WIB';
     
     container.innerHTML = `
-        <div class="bg-white rounded-lg shadow p-6 mb-6 border border-gray-200">
+        <div class="w-full bg-white rounded-lg shadow p-4 sm:p-6 mb-6 border border-gray-200">
             
             <!-- Section Header & Month Navigator in 1 Row -->
             <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-gray-200 pb-4 mb-5">
@@ -1113,7 +1280,7 @@ function renderAdminCalendarView(container) {
                         <span class="text-blue-600 text-2xl">📅</span> Kalender Absensi Karyawan
                     </h3>
                     <p class="text-xs text-gray-500 mt-1">
-                        Pilih filter role di bawah (misal: Rider Dedicated, Rider Mitra), lalu klik tanggal pada kalender untuk melihat seluruh nama dan status kehadiran karyawan pada tanggal tersebut.
+                        Tersinkronisasi dengan <strong>Roster Schedule</strong>. Karyawan yang tidak masuk jadwal roster otomatis dianggap <strong>OFF (Libur)</strong>. Klik tanggal untuk melihat rincian seluruh nama.
                     </p>
                 </div>
                 
@@ -1166,11 +1333,18 @@ function renderAdminCalendarView(container) {
                     <span class="font-extrabold text-blue-700 text-sm">${selectedRoleFilter === 'ALL' ? 'Semua Role' : selectedRoleFilter}</span>
                     <span class="text-gray-500">(${roleEmployees.length} Karyawan)</span>
                 </div>
-                <div class="flex items-center space-x-2">
-                    <span class="text-gray-500">Aturan Jam Masuk:</span>
-                    <span class="font-bold ${isMitraRole ? 'text-amber-800 bg-amber-100 border border-amber-300' : 'text-blue-800 bg-blue-100 border border-blue-300'} px-2.5 py-0.5 rounded-md">
-                        ${isMitraRole ? 'Batas: 12:00 WIB (Khusus Rider Mitra)' : 'Batas: 06:30 WIB'}
-                    </span>
+                <div class="flex flex-wrap items-center gap-3">
+                    <div class="flex items-center space-x-1.5 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-md">
+                        <span class="text-gray-600 font-medium">Total Hadir:</span>
+                        <span class="font-extrabold text-blue-700">${stats.totalPresent} Scan</span>
+                        <span class="text-emerald-700 font-bold">(${stats.punctualityPercent}% Tepat)</span>
+                    </div>
+                    <div class="flex items-center space-x-1.5">
+                        <span class="text-gray-500">Batas Jam Masuk:</span>
+                        <span class="font-bold ${isMitraRole ? 'text-amber-800 bg-amber-100 border border-amber-300' : 'text-blue-800 bg-blue-100 border border-blue-300'} px-2.5 py-1 rounded-md">
+                            ${isMitraRole ? '12:00 WIB (Khusus Rider Mitra)' : '06:30 WIB'}
+                        </span>
+                    </div>
                 </div>
             </div>
 
@@ -1202,30 +1376,30 @@ function renderAdminCalendarView(container) {
                     <p class="text-[11px] text-gray-500 mt-1">Scan > ${cutoffDisplay}</p>
                 </div>
 
-                <!-- Card 3: Belum Hadir / Off -->
+                <!-- Card 3: Tidak Hadir / Mangkir (Terjadwal di Roster) -->
+                <div class="bg-white rounded-lg border border-amber-200 p-4 shadow-xs hover:shadow transition">
+                    <div class="flex items-center justify-between mb-1">
+                        <span class="text-xs font-bold uppercase tracking-wider text-amber-700">Tidak Hadir (Roster)</span>
+                        <span class="text-xl">⚠️</span>
+                    </div>
+                    <div class="text-2xl sm:text-3xl font-extrabold text-gray-900">
+                        ${stats.mangkirCount}
+                        <span class="text-xs font-normal text-amber-700 ml-1">Sesi</span>
+                    </div>
+                    <p class="text-[11px] text-gray-500 mt-1">Terjadwal di Roster tanpa scan</p>
+                </div>
+
+                <!-- Card 4: OFF (Libur) -->
                 <div class="bg-white rounded-lg border border-gray-200 p-4 shadow-xs hover:shadow transition">
                     <div class="flex items-center justify-between mb-1">
-                        <span class="text-xs font-bold uppercase tracking-wider text-gray-600">Belum Hadir / Off</span>
+                        <span class="text-xs font-bold uppercase tracking-wider text-gray-600">Jadwal OFF (Libur)</span>
                         <span class="text-xl">⚪</span>
                     </div>
                     <div class="text-2xl sm:text-3xl font-extrabold text-gray-900">
-                        ${stats.absentCount}
-                        <span class="text-xs font-normal text-gray-500 ml-1">Karyawan</span>
+                        ${stats.offCount}
+                        <span class="text-xs font-normal text-gray-500 ml-1">Sesi</span>
                     </div>
-                    <p class="text-[11px] text-gray-500 mt-1">Tanpa rekaman scan</p>
-                </div>
-
-                <!-- Card 4: Total Hadir -->
-                <div class="bg-white rounded-lg border border-blue-200 p-4 shadow-xs hover:shadow transition">
-                    <div class="flex items-center justify-between mb-1">
-                        <span class="text-xs font-bold uppercase tracking-wider text-blue-700">Total Hadir</span>
-                        <span class="text-xl">📊</span>
-                    </div>
-                    <div class="text-2xl sm:text-3xl font-extrabold text-gray-900">
-                        ${stats.totalPresent}
-                        <span class="text-xs font-bold text-blue-600 ml-1">(${stats.punctualityPercent}% Tepat)</span>
-                    </div>
-                    <p class="text-[11px] text-gray-500 mt-1">Akumulasi scan bulan ini</p>
+                    <p class="text-[11px] text-gray-500 mt-1">Di luar jadwal Roster</p>
                 </div>
             </div>
 
@@ -1237,12 +1411,13 @@ function renderAdminCalendarView(container) {
                 <div class="flex items-center space-x-3 text-[11px] font-semibold">
                     <span class="inline-flex items-center text-emerald-700">🟢 Tepat Waktu</span>
                     <span class="inline-flex items-center text-rose-700">🔴 Terlambat</span>
-                    <span class="inline-flex items-center text-gray-500">⚪ Belum Hadir / Off</span>
+                    <span class="inline-flex items-center text-amber-700">⚠️ Tidak Hadir (Roster)</span>
+                    <span class="inline-flex items-center text-gray-500">⚪ OFF (Libur)</span>
                 </div>
             </div>
 
-            <!-- 7-Day Monthly Calendar Grid -->
-            <div class="border border-gray-200 rounded-lg overflow-hidden shadow-xs">
+            <!-- 7-Day Monthly Calendar Grid (Full Width) -->
+            <div class="w-full border border-gray-200 rounded-lg overflow-hidden shadow-xs">
                 <!-- Day of Week Headers -->
                 <div class="grid grid-cols-7 bg-gray-100 text-center text-xs font-bold uppercase text-gray-700 py-2.5 border-b border-gray-200">
                     ${DAY_NAMES_ID.map((name, idx) => `
@@ -1285,27 +1460,36 @@ function renderAdminCalendarView(container) {
 /**
  * Open Date Roster Modal
  * Displays all employees belonging to the selected role on this specific date
+ * Synchronized with Roster schedule:
+ * - Green: Hadir tepat waktu
+ * - Red: Hadir terlambat
+ * - Amber: Mangkir / Belum absen (terjadwal di roster)
+ * - Gray: OFF (tidak ada di roster)
  */
 export function openAdminDateRosterModal(dateStr, roleFilter = 'ALL') {
     const formattedDate = formatIndonesianDate(dateStr);
     const { byDate, roleEmployees } = getAdminRoleDataForMonth(roleFilter);
+    const wibToday = getWIBDateParts();
     const dayData = byDate[dateStr] || {
         onTimeEmployees: [],
         lateEmployees: [],
-        absentEmployees: [],
+        mangkirEmployees: [],
+        offEmployees: [],
         totalPresent: 0
     };
     
     const onTimeList = dayData.onTimeEmployees || [];
     const lateList = dayData.lateEmployees || [];
-    const absentList = dayData.absentEmployees || [];
+    const mangkirList = dayData.mangkirEmployees || [];
+    const offList = dayData.offEmployees || [];
     const totalEmployees = roleEmployees.length;
     
     // Combine list with status tag
     const allItems = [
         ...onTimeList.map(item => ({ ...item, statusKey: 'ON_TIME' })),
         ...lateList.map(item => ({ ...item, statusKey: 'LATE' })),
-        ...absentList.map(item => ({ ...item, statusKey: 'ABSENT' }))
+        ...mangkirList.map(item => ({ ...item, statusKey: 'MANGKIR' })),
+        ...offList.map(item => ({ ...item, statusKey: 'OFF' }))
     ];
     
     const isMitra = (roleFilter.trim().toLowerCase() === 'rider mitra');
@@ -1344,12 +1528,14 @@ export function openAdminDateRosterModal(dateStr, roleFilter = 'ALL') {
             let statusBadge = '';
             let timeDisplay = '-';
             let diffDisplay = '-';
-            let photoCell = '<span class="text-gray-400 italic text-[11px]">Tidak ada foto</span>';
+            let photoCell = '<span class="text-gray-400 italic text-[11px]">-</span>';
             
             if (it.statusKey === 'ON_TIME') {
-                statusBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">🟢 Tepat Waktu</span>';
+                statusBadge = '<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">🟢 Tepat Waktu</span>';
                 timeDisplay = `<span class="font-bold text-emerald-700 text-sm">${rec.parsed.displayTime}</span>`;
-                diffDisplay = `<span class="text-emerald-600 text-xs">${rec.diffDesc}</span>`;
+                diffDisplay = rec.isWorkedOnOFF 
+                    ? `<span class="text-emerald-600 text-xs">${rec.diffDesc}</span> <span class="text-indigo-600 font-semibold text-[10px] block sm:inline">(Masuk saat Libur/OFF)</span>`
+                    : `<span class="text-emerald-600 text-xs">${rec.diffDesc}</span>`;
                 if (rec.photoUrl) {
                     photoCell = `
                         <div class="relative group cursor-pointer inline-block" onclick="window.open('${rec.photoUrl}', '_blank')">
@@ -1358,7 +1544,7 @@ export function openAdminDateRosterModal(dateStr, roleFilter = 'ALL') {
                     `;
                 }
             } else if (it.statusKey === 'LATE') {
-                statusBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-rose-100 text-rose-800 border border-rose-300">🔴 Terlambat</span>';
+                statusBadge = '<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-100 text-rose-800 border border-rose-300">🔴 Terlambat</span>';
                 timeDisplay = `<span class="font-bold text-rose-700 text-sm">${rec.parsed.displayTime}</span>`;
                 diffDisplay = `<span class="text-rose-600 text-xs font-semibold">${rec.diffDesc}</span>`;
                 if (rec.photoUrl) {
@@ -1368,10 +1554,24 @@ export function openAdminDateRosterModal(dateStr, roleFilter = 'ALL') {
                         </div>
                     `;
                 }
-            } else {
-                statusBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-700 border border-gray-300">⚪ Belum Hadir</span>';
+            } else if (it.statusKey === 'MANGKIR') {
+                if (dateStr === wibToday.dateStr) {
+                    statusBadge = '<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-yellow-100 text-yellow-800 border border-yellow-300">🟡 Belum Absen</span>';
+                    diffDisplay = '<span class="text-yellow-700 text-xs font-medium">Jadwal Roster Hari Ini (Belum Clock-in)</span>';
+                } else if (dateStr < wibToday.dateStr) {
+                    statusBadge = '<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-300">⚠️ Tidak Hadir</span>';
+                    diffDisplay = '<span class="text-amber-700 text-xs font-medium">Terjadwal di Roster (Mangkir)</span>';
+                } else {
+                    statusBadge = '<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800 border border-blue-200">📅 Terjadwal</span>';
+                    diffDisplay = '<span class="text-blue-600 text-xs font-medium">Jadwal Roster Mendatang</span>';
+                }
                 timeDisplay = '<span class="text-gray-400">-</span>';
-                diffDisplay = '<span class="text-gray-400 italic">Belum ada scan</span>';
+                photoCell = '<span class="text-gray-400 italic text-[11px]">-</span>';
+            } else { // OFF
+                statusBadge = '<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-gray-100 text-gray-700 border border-gray-300">⚪ OFF (Libur)</span>';
+                timeDisplay = '<span class="text-gray-400">-</span>';
+                diffDisplay = '<span class="text-gray-500 italic text-xs">Tidak ada di Roster (Libur)</span>';
+                photoCell = '<span class="text-gray-400 italic text-[11px]">-</span>';
             }
             
             return `
@@ -1397,7 +1597,7 @@ export function openAdminDateRosterModal(dateStr, roleFilter = 'ALL') {
     
     modalContainer.innerHTML = `
         <div id="admin-date-modal-backdrop" class="fixed inset-0 bg-gray-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fadeIn">
-            <div class="bg-white rounded-2xl border border-gray-200 w-full max-w-5xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div class="bg-white rounded-2xl border border-gray-200 w-full max-w-6xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
                 
                 <!-- Modal Header -->
                 <div class="flex items-center justify-between px-6 py-4 border-b border-gray-200 bg-gray-50">
@@ -1409,7 +1609,7 @@ export function openAdminDateRosterModal(dateStr, roleFilter = 'ALL') {
                             <span class="text-xs text-gray-500">Batas Masuk: <strong class="text-gray-800">${cutoffDisplay}</strong></span>
                         </div>
                         <h3 class="text-xl font-bold text-gray-800 mt-1">
-                            Daftar Kehadiran ${roleFilter === 'ALL' ? 'Seluruh Karyawan' : roleFilter}
+                            Daftar Kehadiran & Roster: ${roleFilter === 'ALL' ? 'Seluruh Karyawan' : roleFilter}
                         </h3>
                         <p class="text-xs text-blue-600 font-semibold mt-0.5">${formattedDate}</p>
                     </div>
@@ -1422,7 +1622,7 @@ export function openAdminDateRosterModal(dateStr, roleFilter = 'ALL') {
                 <div class="p-4 border-b border-gray-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div class="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs">
                         <button data-status="ALL" class="modal-status-tab px-3 py-1.5 rounded-lg font-bold transition cursor-pointer bg-blue-600 text-white shadow-xs">
-                            Semua (${totalEmployees})
+                            Semua (${allItems.length})
                         </button>
                         <button data-status="ON_TIME" class="modal-status-tab px-3 py-1.5 rounded-lg font-bold transition cursor-pointer bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100">
                             🟢 Tepat Waktu (${onTimeList.length})
@@ -1430,8 +1630,11 @@ export function openAdminDateRosterModal(dateStr, roleFilter = 'ALL') {
                         <button data-status="LATE" class="modal-status-tab px-3 py-1.5 rounded-lg font-bold transition cursor-pointer bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100">
                             🔴 Terlambat (${lateList.length})
                         </button>
-                        <button data-status="ABSENT" class="modal-status-tab px-3 py-1.5 rounded-lg font-bold transition cursor-pointer bg-gray-100 text-gray-700 border border-gray-200 hover:bg-gray-200">
-                            ⚪ Belum Hadir (${absentList.length})
+                        <button data-status="MANGKIR" class="modal-status-tab px-3 py-1.5 rounded-lg font-bold transition cursor-pointer bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100">
+                            ⚠️ Tidak Hadir (${mangkirList.length})
+                        </button>
+                        <button data-status="OFF" class="modal-status-tab px-3 py-1.5 rounded-lg font-bold transition cursor-pointer bg-gray-100 text-gray-700 border border-gray-200 hover:bg-gray-200">
+                            ⚪ OFF / Libur (${offList.length})
                         </button>
                     </div>
                     
@@ -1455,7 +1658,7 @@ export function openAdminDateRosterModal(dateStr, roleFilter = 'ALL') {
                                     <th class="py-2.5 px-3">Nama Karyawan</th>
                                     <th class="py-2.5 px-3">Role</th>
                                     <th class="py-2.5 px-3">Jam Masuk (WIB)</th>
-                                    <th class="py-2.5 px-3">Status</th>
+                                    <th class="py-2.5 px-3">Status Roster & Kehadiran</th>
                                     <th class="py-2.5 px-3">Keterangan</th>
                                     <th class="py-2.5 px-3 text-center">Foto Bukti</th>
                                 </tr>
@@ -1469,7 +1672,7 @@ export function openAdminDateRosterModal(dateStr, roleFilter = 'ALL') {
                 
                 <!-- Modal Footer -->
                 <div class="px-6 py-3 border-t border-gray-200 bg-gray-50 flex justify-between items-center text-xs text-gray-500">
-                    <span>Klik pada foto thumbnail untuk membuka foto ukuran penuh di tab baru.</span>
+                    <span>💡 Karyawan yang tidak terdaftar pada Roster schedule tanggal ini otomatis berstatus OFF (Libur).</span>
                     <button id="admin-date-modal-close-btn" class="px-5 py-2 bg-gray-700 hover:bg-gray-800 text-white rounded-lg font-bold transition cursor-pointer">
                         Tutup
                     </button>
@@ -1652,15 +1855,37 @@ export function openDayModal(dateStr) {
             </div>
         `;
     } else {
-        modalBodyHtml = `
-            <div class="p-6 text-center space-y-3 bg-gray-900/80 border border-gray-700 rounded-2xl">
-                <span class="text-4xl block">⚪</span>
-                <h4 class="text-lg font-bold text-gray-300">Tidak Ada Absensi</h4>
-                <p class="text-xs text-gray-400">
-                    Tidak ada rekaman kehadiran untuk <strong class="text-white">${currentEmployee.name}</strong> pada tanggal ini.
-                </p>
-            </div>
-        `;
+        if (dayData.isOff) {
+            modalBodyHtml = `
+                <div class="p-6 text-center space-y-3 bg-gray-900/80 border border-gray-700 rounded-2xl">
+                    <span class="text-4xl block">⚪</span>
+                    <h4 class="text-lg font-bold text-gray-300">Jadwal Libur (OFF)</h4>
+                    <p class="text-xs text-gray-400">
+                        <strong class="text-white">${currentEmployee.name}</strong> tidak masuk ke dalam jadwal Roster pada tanggal ini (Jadwal Libur / OFF).
+                    </p>
+                </div>
+            `;
+        } else if (dayData.isAbsent) {
+            modalBodyHtml = `
+                <div class="p-6 text-center space-y-3 bg-amber-950/40 border border-amber-600/50 rounded-2xl">
+                    <span class="text-4xl block">⚠️</span>
+                    <h4 class="text-lg font-bold text-amber-300">Tidak Hadir (Mangkir)</h4>
+                    <p class="text-xs text-amber-200/80">
+                        <strong class="text-white">${currentEmployee.name}</strong> terjadwal di Roster pada tanggal ini, namun tidak ditemukan rekaman scan absensi.
+                    </p>
+                </div>
+            `;
+        } else {
+            modalBodyHtml = `
+                <div class="p-6 text-center space-y-3 bg-gray-900/80 border border-gray-700 rounded-2xl">
+                    <span class="text-4xl block">⚪</span>
+                    <h4 class="text-lg font-bold text-gray-300">Tidak Ada Absensi</h4>
+                    <p class="text-xs text-gray-400">
+                        Tidak ada rekaman kehadiran untuk <strong class="text-white">${currentEmployee.name}</strong> pada tanggal ini.
+                    </p>
+                </div>
+            `;
+        }
     }
     
     container.innerHTML = `

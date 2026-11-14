@@ -41,7 +41,7 @@ import {
 
 import {
     initAdminCalendarWidget
-} from './calendar-widget.js?v=2026111405';
+} from './calendar-widget.js?v=2026111406';
 
 // DOM Elements
 let tabButtons, tabContents;
@@ -95,6 +95,14 @@ let tabsLoaded = {
 async function init() {
     try {
         getDOMElements();
+        // Restore desktop collapsed sidebar preference
+        if (window.innerWidth >= 768 && mobileSidebar) {
+            try {
+                if (localStorage.getItem('admin_sidebar_collapsed') === '1') {
+                    mobileSidebar.classList.add('sidebar-collapsed');
+                }
+            } catch (_) {}
+        }
         setupEventListeners();
         startClock();
         
@@ -478,19 +486,27 @@ function switchTab(tabName) {
 }
 
 /**
- * Toggle mobile sidebar visibility
+ * Toggle sidebar visibility (Desktop: minimize/expand, Mobile: open/close)
  */
 function toggleMobileSidebar() {
     if (!mobileSidebar) return;
-    const backdrop = document.getElementById('sidebar-backdrop');
-    const isOpen = mobileSidebar.classList.contains('sidebar-open');
-    
-    if (isOpen) {
-        mobileSidebar.classList.remove('sidebar-open');
-        if (backdrop) backdrop.classList.remove('active');
+    if (window.innerWidth < 768) {
+        const backdrop = document.getElementById('sidebar-backdrop');
+        const isOpen = mobileSidebar.classList.contains('sidebar-open');
+        if (isOpen) {
+            mobileSidebar.classList.remove('sidebar-open');
+            if (backdrop) backdrop.classList.remove('active');
+        } else {
+            mobileSidebar.classList.add('sidebar-open');
+            if (backdrop) backdrop.classList.add('active');
+        }
     } else {
-        mobileSidebar.classList.add('sidebar-open');
-        if (backdrop) backdrop.classList.add('active');
+        // Desktop collapse/minimize toggle
+        mobileSidebar.classList.toggle('sidebar-collapsed');
+        try {
+            const isCollapsed = mobileSidebar.classList.contains('sidebar-collapsed');
+            localStorage.setItem('admin_sidebar_collapsed', isCollapsed ? '1' : '0');
+        } catch (_) {}
     }
 }
 

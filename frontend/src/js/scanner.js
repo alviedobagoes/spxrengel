@@ -48,7 +48,7 @@ import {
     setEmployee,
     isRiderMitraRole,
     getCutoffForRole
-} from './calendar-widget.js?v=2026111405';
+} from './calendar-widget.js?v=2026111406';
 
 // DOM Elements
 let videoElement, canvasElement, faceGuide, faceGuideText;
