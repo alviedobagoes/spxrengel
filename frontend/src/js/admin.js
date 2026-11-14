@@ -2428,11 +2428,11 @@ function initRosterTab() {
     
     // Initialize empty roster with districts
     selectedEmployees = {
-        'Rider Dedicated': { 'SOKO': [], 'RENGEL': [], 'GRABAGAN': [] },
-        'Driver Dedicated': { 'SOKO': [], 'RENGEL': [], 'GRABAGAN': [] },
-        'Driver Mitra': { 'SOKO': [], 'RENGEL': [], 'GRABAGAN': [] },
-        'Rider Plus': { 'SOKO': [], 'RENGEL': [], 'GRABAGAN': [] },
-        'Rider Mitra': { 'SOKO': [], 'RENGEL': [], 'GRABAGAN': [] }
+        'Rider Dedicated': { 'SOKO': [] },
+        'Driver Dedicated': { 'SOKO': [] },
+        'Driver Mitra': { 'SOKO': [] },
+        'Rider Plus': { 'SOKO': [] },
+        'Rider Mitra': { 'SOKO': [] }
     };
 }
 
@@ -2695,7 +2695,7 @@ function addEmployeesToRoster(employees, targetRole, targetDistrict) {
         
         // Initialize structure if needed
         if (!selectedEmployees[role]) {
-            selectedEmployees[role] = { 'SOKO': [], 'RENGEL': [], 'GRABAGAN': [] };
+            selectedEmployees[role] = { 'SOKO': [] };
         }
         
         // Ensure district structure exists
@@ -2723,7 +2723,7 @@ function addEmployeesToRoster(employees, targetRole, targetDistrict) {
  * Render roster columns with names
  */
 function renderRosterColumns() {
-    const districts = ['SOKO', 'RENGEL', 'GRABAGAN'];
+    const districts = ['SOKO'];
     
     // Rider Dedicated
     districts.forEach(district => {
@@ -2855,7 +2855,7 @@ function updateSummary(attendanceData = null) {
     let ded2wh = 0;
     let ded4wh = 0;
     
-    const districts = ['SOKO', 'RENGEL', 'GRABAGAN'];
+    const districts = ['SOKO'];
     
     // Count all employees
     for (const role in selectedEmployees) {
@@ -2911,7 +2911,7 @@ async function handleExportToImage() {
     
     // Check if roster has data
     let hasData = false;
-    const districts = ['SOKO', 'RENGEL', 'GRABAGAN'];
+    const districts = ['SOKO'];
     for (const role in selectedEmployees) {
         if (typeof selectedEmployees[role] === 'object' && !Array.isArray(selectedEmployees[role])) {
             districts.forEach(district => {
@@ -3077,7 +3077,7 @@ async function copyRosterFromDate(sourceDate, targetDate) {
         }
         
         // Clear current selection
-        const districts = ['SOKO', 'RENGEL', 'GRABAGAN'];
+        const districts = ['SOKO'];
         selectedEmployees = {
             'Rider Dedicated': { 'SOKO': [], 'RENGEL': [], 'GRABAGAN': [] },
             'Driver Dedicated': { 'SOKO': [], 'RENGEL': [], 'GRABAGAN': [] },
@@ -3139,7 +3139,7 @@ async function handleSaveRoster() {
     
     // Collect all employee data with district info
     const employeeData = [];
-    const districts = ['SOKO', 'RENGEL', 'GRABAGAN'];
+    const districts = ['SOKO'];
     
     for (const role in selectedEmployees) {
         if (typeof selectedEmployees[role] === 'object' && !Array.isArray(selectedEmployees[role])) {
@@ -3242,7 +3242,7 @@ async function handleLoadRosterData() {
         const roster = response.data?.rostered || [];
         
         // Clear current selection
-        const districts = ['SOKO', 'RENGEL', 'GRABAGAN'];
+        const districts = ['SOKO'];
         selectedEmployees = {
             'Rider Dedicated': { 'SOKO': [], 'RENGEL': [], 'GRABAGAN': [] },
             'Driver Dedicated': { 'SOKO': [], 'RENGEL': [], 'GRABAGAN': [] },
@@ -3292,7 +3292,7 @@ async function handleLoadRosterData() {
         errorLog('Failed to load roster', error);
         
         // Even on error, show empty columns
-        const districts = ['SOKO', 'RENGEL', 'GRABAGAN'];
+        const districts = ['SOKO'];
         selectedEmployees = {
             'Rider Dedicated': { 'SOKO': [], 'RENGEL': [], 'GRABAGAN': [] },
             'Driver Dedicated': { 'SOKO': [], 'RENGEL': [], 'GRABAGAN': [] },
