@@ -45,7 +45,9 @@ import {
 import {
     initCalendarWidget,
     renderCalendar,
-    setEmployee
+    setEmployee,
+    isRiderMitraRole,
+    getCutoffForRole
 } from './calendar-widget.js';
 
 // DOM Elements
@@ -593,18 +595,24 @@ function updateStatus(status, name = '', detail = '') {
 
 /**
  * Show success notification with on-time / late color coding
- * - Hijau (Green) <= 06:30 WIB
- * - Merah (Red) > 06:30 WIB
+ * - Hijau (Green): Tepat Waktu (<= 06:30 WIB, khusus Rider Mitra <= 12:00 WIB)
+ * - Merah (Red): Terlambat (> 06:30 WIB, khusus Rider Mitra > 12:00 WIB)
  */
 function showSuccessNotification(data) {
     if (!notificationElement || !notificationContent) return;
     
     console.log('[Success Notification] User role:', data.role);
     
-    // Determine on-time vs late (Cutoff: 06:30 WIB)
+    // Determine on-time vs late based on role
+    // Rider Mitra cutoff: 12:00:00 WIB (12:00 WIB)
+    // Other roles cutoff: 06:30:00 WIB (06:30 WIB)
+    const role = data.role;
+    const isMitra = isRiderMitraRole(role);
+    const cutoff = getCutoffForRole(role);
+    
     const d = new Date(data.timestamp);
     const timeStr = d.toLocaleTimeString('en-GB', { timeZone: 'Asia/Jakarta', hour12: false });
-    const isLate = timeStr > '06:30:00';
+    const isLate = timeStr > cutoff.timeStr;
     
     // Save employee identity to localStorage so Calendar locks to this user automatically
     if (data.employee_id) {
@@ -615,16 +623,16 @@ function showSuccessNotification(data) {
         } catch (e) {}
     }
     
-    // Apply colors based on 06:30 WIB cutoff
+    // Apply colors based on cutoff
     notificationContent.classList.remove('bg-green-500', 'bg-green-600', 'bg-red-500', 'bg-red-600', 'bg-rose-600');
     
     if (isLate) {
-        // 🔴 MERAH: Melebihi jam 06:30 WIB
+        // 🔴 MERAH: Melebihi batas jam masuk
         notificationContent.classList.add('bg-rose-600');
         if (notificationIcon) notificationIcon.textContent = '⚠️';
         if (notificationTitle) notificationTitle.textContent = 'Absen Berhasil (Terlambat)';
     } else {
-        // 🟢 HIJAU: Dibawah atau tepat jam 06:30 WIB
+        // 🟢 HIJAU: Tepat waktu (sebelum atau sama dengan batas jam masuk)
         notificationContent.classList.add('bg-green-600');
         if (notificationIcon) notificationIcon.textContent = '✓';
         if (notificationTitle) notificationTitle.textContent = 'Absen Berhasil! (Tepat Waktu)';
@@ -647,7 +655,10 @@ function showSuccessNotification(data) {
         <div class="space-y-1">
             <p class="font-bold text-lg text-white">${formatTime(data.timestamp)}</p>
             <p class="text-xs font-semibold ${isLate ? 'text-rose-200' : 'text-emerald-100'}">
-                ${isLate ? '🔴 Terlambat: Melebihi jam 06:30 WIB' : '🟢 Tepat Waktu: Sebelum / Jam 06:30 WIB'}
+                ${isLate 
+                    ? `🔴 Terlambat: Melebihi jam ${cutoff.display}${isMitra ? ' (Rider Mitra)' : ''}` 
+                    : `🟢 Tepat Waktu: Sebelum / Jam ${cutoff.display}${isMitra ? ' (Rider Mitra)' : ''}`
+                }
             </p>
         </div>
     `;

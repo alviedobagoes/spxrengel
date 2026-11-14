@@ -14,9 +14,39 @@
 import { API_CONFIG, debugLog, errorLog } from './config.js';
 import { getAllEmployeesData, getAllUsers, getAttendanceRecords } from './api.js';
 
-// Cutoff time in WIB
-const CUTOFF_TIME_STRING = '06:30:00'; // 06:30:00 WIB
-const CUTOFF_DISPLAY = '06:30 WIB';
+// Cutoff time configurations in WIB
+const CUTOFF_STANDARD_TIME = '06:30:00'; // 06:30:00 WIB
+const CUTOFF_STANDARD_DISPLAY = '06:30 WIB';
+const CUTOFF_RIDER_MITRA_TIME = '12:00:00'; // 12:00:00 WIB (Khusus Rider Mitra)
+const CUTOFF_RIDER_MITRA_DISPLAY = '12:00 WIB';
+
+/**
+ * Check if employee role is Rider Mitra
+ */
+export function isRiderMitraRole(role) {
+    if (!role) return false;
+    return String(role).trim().toLowerCase() === 'rider mitra';
+}
+
+/**
+ * Get cutoff configuration based on employee role
+ * - Rider Mitra: 12:00:00 WIB (Batas jam 12:00 WIB)
+ * - Lainnya: 06:30:00 WIB (Batas jam 06:30 WIB)
+ */
+export function getCutoffForRole(role) {
+    if (isRiderMitraRole(role)) {
+        return {
+            timeStr: CUTOFF_RIDER_MITRA_TIME,
+            display: CUTOFF_RIDER_MITRA_DISPLAY,
+            totalSeconds: 12 * 3600
+        };
+    }
+    return {
+        timeStr: CUTOFF_STANDARD_TIME,
+        display: CUTOFF_STANDARD_DISPLAY,
+        totalSeconds: 6 * 3600 + 30 * 60
+    };
+}
 
 // Storage keys
 const STORAGE_KEY_MY_EMP_ID = 'spx_my_employee_id';
@@ -74,13 +104,14 @@ function getWIBDateParts(date = new Date()) {
 /**
  * Parse an attendance log timestamp into WIB date & time
  */
-function parseTimestampWIB(isoTimestamp) {
+function parseTimestampWIB(isoTimestamp, role = null) {
     if (!isoTimestamp) return null;
     const d = new Date(isoTimestamp);
     if (isNaN(d.getTime())) return null;
     
     const { dateStr, timeStr, hour, minute, second } = getWIBDateParts(d);
-    const isLate = timeStr > CUTOFF_TIME_STRING;
+    const cutoff = getCutoffForRole(role);
+    const isLate = timeStr > cutoff.timeStr;
     const displayTime = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')} WIB`;
     const fullTime = `${timeStr} WIB`;
     
@@ -90,6 +121,7 @@ function parseTimestampWIB(isoTimestamp) {
         displayTime,
         fullTime,
         isLate,
+        cutoffDisplay: cutoff.display,
         hour,
         minute,
         second,
@@ -114,24 +146,27 @@ function formatIndonesianDate(dateStr) {
 }
 
 /**
- * Calculate difference in minutes from 06:30 WIB
+ * Calculate difference in hours/minutes/seconds from cutoff (06:30 WIB or 12:00 WIB for Rider Mitra)
  */
-function calculateTimeDiffDescription(timeStr) {
+function calculateTimeDiffDescription(timeStr, role = null) {
     if (!timeStr) return '';
     const [h, m, s] = timeStr.split(':').map(Number);
     const totalSeconds = h * 3600 + m * 60 + s;
-    const cutoffSeconds = 6 * 3600 + 30 * 60; // 06:30:00 = 23400
+    const cutoff = getCutoffForRole(role);
+    const cutoffSeconds = cutoff.totalSeconds;
     
     const diff = totalSeconds - cutoffSeconds;
-    if (diff === 0) return 'Tepat jam 06:30:00 WIB';
+    if (diff === 0) return `Tepat jam ${cutoff.display}`;
     
     const absDiff = Math.abs(diff);
-    const diffMins = Math.floor(absDiff / 60);
+    const diffHours = Math.floor(absDiff / 3600);
+    const diffMins = Math.floor((absDiff % 3600) / 60);
     const diffSecs = absDiff % 60;
     
     let text = '';
+    if (diffHours > 0) text += `${diffHours} jam `;
     if (diffMins > 0) text += `${diffMins} menit `;
-    if (diffSecs > 0) text += `${diffSecs} detik `;
+    if (diffSecs > 0 && diffHours === 0) text += `${diffSecs} detik `;
     
     return diff > 0 ? `Terlambat ${text.trim()}` : `Lebih awal ${text.trim()}`;
 }
@@ -305,7 +340,8 @@ function getPersonalProcessedData() {
             return; // Ignore other employees completely
         }
         
-        const parsed = parseTimestampWIB(rec.timestamp);
+        const role = currentEmployee ? currentEmployee.role : rec.role;
+        const parsed = parseTimestampWIB(rec.timestamp, role);
         if (!parsed) return;
         
         const dateStr = parsed.dateStr;
@@ -458,6 +494,9 @@ function renderPersonalCalendarView(container) {
     const monthName = MONTH_NAMES_ID[currentMonth - 1];
     const { byDate, stats, daysInMonth } = getPersonalProcessedData();
     const wibToday = getWIBDateParts();
+    const currentRole = currentEmployee ? currentEmployee.role : null;
+    const isMitra = isRiderMitraRole(currentRole);
+    const cutoff = getCutoffForRole(currentRole);
     
     // First day of month (Monday-first alignment)
     const firstDayDate = new Date(Date.UTC(currentYear, currentMonth - 1, 1, 12, 0, 0));
@@ -572,7 +611,7 @@ function renderPersonalCalendarView(container) {
                         
                         <div class="text-center min-w-[190px]">
                             <h2 class="text-2xl font-black text-white tracking-wide">${monthName} ${currentYear}</h2>
-                            <p class="text-xs text-orange-400 font-semibold tracking-wider uppercase">Batas Tepat Waktu: ${CUTOFF_DISPLAY}</p>
+                            <p class="text-xs text-orange-400 font-semibold tracking-wider uppercase">Batas Tepat Waktu: ${cutoff.display}${isMitra ? ' (Rider Mitra)' : ''}</p>
                         </div>
                         
                         <button id="cal-next-month" class="p-2.5 rounded-xl bg-gray-700/80 hover:bg-gray-600 text-white font-bold transition flex items-center justify-center hover:scale-105 active:scale-95" title="Bulan Berikutnya">
@@ -614,13 +653,13 @@ function renderPersonalCalendarView(container) {
                         <!-- Hijau -->
                         <div class="flex items-center space-x-2 bg-emerald-950/60 border border-emerald-500/80 rounded-xl px-3 py-1.5 text-emerald-300 shadow-sm">
                             <span class="w-3.5 h-3.5 rounded-full bg-emerald-500 shadow-md shadow-emerald-500/50"></span>
-                            <span>Warna Hijau : Absen ≤ 06:30 WIB (Tepat Waktu)</span>
+                            <span>Warna Hijau : Tepat Waktu (${isMitra ? '≤ 12:00 WIB' : '≤ 06:30 WIB | Rider Mitra ≤ 12:00 WIB'})</span>
                         </div>
                         
                         <!-- Merah -->
                         <div class="flex items-center space-x-2 bg-rose-950/60 border border-rose-500/80 rounded-xl px-3 py-1.5 text-rose-300 shadow-sm">
                             <span class="w-3.5 h-3.5 rounded-full bg-rose-500 shadow-md shadow-rose-500/50"></span>
-                            <span>Warna Merah : Absen > 06:30 WIB (Terlambat)</span>
+                            <span>Warna Merah : Terlambat (${isMitra ? '> 12:00 WIB' : '> 06:30 WIB | Rider Mitra > 12:00 WIB'})</span>
                         </div>
                         
                         <!-- Abu-abu -->
@@ -645,7 +684,7 @@ function renderPersonalCalendarView(container) {
                         ${stats.onTimeDays}
                         <span class="text-xs font-normal text-emerald-300 ml-1">Hari</span>
                     </div>
-                    <p class="text-[11px] text-gray-400 mt-1">Absen ≤ 06:30 WIB</p>
+                    <p class="text-[11px] text-gray-400 mt-1">Absen ≤ ${cutoff.display}</p>
                     <div class="absolute -right-4 -bottom-4 w-16 h-16 bg-emerald-500/10 rounded-full blur-xl pointer-events-none"></div>
                 </div>
 
@@ -659,7 +698,7 @@ function renderPersonalCalendarView(container) {
                         ${stats.lateDays}
                         <span class="text-xs font-normal text-rose-300 ml-1">Hari</span>
                     </div>
-                    <p class="text-[11px] text-gray-400 mt-1">Absen > 06:30 WIB</p>
+                    <p class="text-[11px] text-gray-400 mt-1">Absen > ${cutoff.display}</p>
                     <div class="absolute -right-4 -bottom-4 w-16 h-16 bg-rose-500/10 rounded-full blur-xl pointer-events-none"></div>
                 </div>
 
@@ -805,7 +844,10 @@ export function openDayModal(dateStr) {
     
     if (log) {
         const isLate = log.parsed.isLate;
-        const diffDesc = calculateTimeDiffDescription(log.parsed.timeStr);
+        const currentRole = currentEmployee ? currentEmployee.role : null;
+        const cutoff = getCutoffForRole(currentRole);
+        const isMitra = isRiderMitraRole(currentRole);
+        const diffDesc = calculateTimeDiffDescription(log.parsed.timeStr, currentRole);
         const photoUrl = log.photoUrl;
         
         modalBodyHtml = `
@@ -819,7 +861,7 @@ export function openDayModal(dateStr) {
                                 ${isLate ? 'Hadir Terlambat' : 'Hadir Tepat Waktu'}
                             </h4>
                             <p class="text-xs font-semibold ${isLate ? 'text-rose-300' : 'text-emerald-300'}">
-                                ${diffDesc} • Batas: ${CUTOFF_DISPLAY}
+                                ${diffDesc} • Batas: ${cutoff.display}${isMitra ? ' (Rider Mitra)' : ''}
                             </p>
                         </div>
                     </div>
