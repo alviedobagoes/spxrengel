@@ -606,8 +606,9 @@ function showSuccessNotification(data) {
     const timeStr = d.toLocaleTimeString('en-GB', { timeZone: 'Asia/Jakarta', hour12: false });
     const isLate = timeStr > '06:30:00';
     
-    // Save employee identity to localStorage so Calendar selects this user automatically
+    // Save employee identity to localStorage so Calendar locks to this user automatically
     if (data.employee_id) {
+        localStorage.setItem('spx_my_employee_id', data.employee_id);
         localStorage.setItem('spx_calendar_selected_employee', data.employee_id);
         try {
             setEmployee(data.employee_id);
