@@ -856,299 +856,407 @@ function renderPersonalCalendarView(container) {
 }
 
 /**
+ * Compute monthly attendance data aggregated for a role (or ALL employees)
+ */
+function getAdminRoleDataForMonth(roleName = 'ALL') {
+    const cacheKey = `${currentYear}-${String(currentMonth).padStart(2, '0')}`;
+    const rawRecords = monthlyRecordsCache.get(cacheKey) || [];
+    const daysInMonth = new Date(currentYear, currentMonth, 0).getDate();
+    const wibToday = getWIBDateParts();
+    
+    // Filter employees by role
+    let roleEmployees = allEmployees;
+    if (roleName && roleName !== 'ALL') {
+        roleEmployees = allEmployees.filter(e => 
+            (e.role || '').trim().toLowerCase() === roleName.trim().toLowerCase()
+        );
+    }
+    
+    // Group records by dateStr and empId (earliest scan per employee per day)
+    const recordsByDate = new Map();
+    
+    rawRecords.forEach(rec => {
+        const empRole = rec.role || (allEmployees.find(e => e.employee_id === rec.employee_id)?.role);
+        const parsed = parseTimestampWIB(rec.timestamp, empRole);
+        if (!parsed) return;
+        const dateStr = parsed.dateStr;
+        
+        if (!recordsByDate.has(dateStr)) {
+            recordsByDate.set(dateStr, new Map());
+        }
+        
+        const dayMap = recordsByDate.get(dateStr);
+        const empIdClean = (rec.employee_id || rec.user_id || '').toLowerCase();
+        if (!empIdClean) return;
+        
+        const existing = dayMap.get(empIdClean);
+        if (!existing || rec.timestamp < existing.timestamp) {
+            dayMap.set(empIdClean, {
+                ...rec,
+                parsed,
+                photoUrl: getFullPhotoUrl(rec.capture_url || rec.photo_url)
+            });
+        }
+    });
+    
+    // Compute day-by-day status for roleEmployees
+    const byDate = {};
+    let totalMonthOnTime = 0;
+    let totalMonthLate = 0;
+    let totalMonthAbsent = 0;
+    let totalMonthPresent = 0;
+    
+    for (let day = 1; day <= daysInMonth; day++) {
+        const dateStr = `${currentYear}-${String(currentMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        const dayMap = recordsByDate.get(dateStr) || new Map();
+        const isPastOrToday = (dateStr <= wibToday.dateStr);
+        
+        const onTimeEmployees = [];
+        const lateEmployees = [];
+        const absentEmployees = [];
+        
+        roleEmployees.forEach(emp => {
+            const empIdClean = (emp.employee_id || emp.user_id || '').toLowerCase();
+            const record = dayMap.get(empIdClean) || null;
+            
+            if (record) {
+                // Evaluate late status with the employee's role
+                const parsed = parseTimestampWIB(record.timestamp, emp.role);
+                const diffDesc = calculateTimeDiffDescription(parsed.timeStr, emp.role);
+                const item = {
+                    employee: emp,
+                    record: {
+                        ...record,
+                        parsed,
+                        diffDesc
+                    }
+                };
+                if (parsed.isLate) {
+                    lateEmployees.push(item);
+                } else {
+                    onTimeEmployees.push(item);
+                }
+            } else {
+                absentEmployees.push({
+                    employee: emp,
+                    record: null
+                });
+            }
+        });
+        
+        const totalPresent = onTimeEmployees.length + lateEmployees.length;
+        
+        byDate[dateStr] = {
+            dateStr,
+            dayNumber: day,
+            onTimeEmployees,
+            lateEmployees,
+            absentEmployees,
+            totalPresent,
+            totalRoleEmployees: roleEmployees.length
+        };
+        
+        if (isPastOrToday) {
+            totalMonthOnTime += onTimeEmployees.length;
+            totalMonthLate += lateEmployees.length;
+            totalMonthAbsent += absentEmployees.length;
+            totalMonthPresent += totalPresent;
+        }
+    }
+    
+    const punctualityPercent = totalMonthPresent > 0 
+        ? Math.round((totalMonthOnTime / totalMonthPresent) * 100) 
+        : 0;
+        
+    const stats = {
+        totalDays: daysInMonth,
+        onTimeCount: totalMonthOnTime,
+        lateCount: totalMonthLate,
+        absentCount: totalMonthAbsent,
+        totalPresent: totalMonthPresent,
+        punctualityPercent,
+        totalEmployees: roleEmployees.length
+    };
+    
+    return {
+        byDate,
+        stats,
+        daysInMonth,
+        roleEmployees
+    };
+}
+
+/**
+ * Build 7-day monthly grid HTML for Admin View (1 theme with admin dashboard)
+ */
+function buildAdminCalendarGridHtml(byDate, daysInMonth, wibToday) {
+    const firstDayDate = new Date(Date.UTC(currentYear, currentMonth - 1, 1, 12, 0, 0));
+    const firstDayOfWeek = firstDayDate.getUTCDay();
+    const startPadding = (firstDayOfWeek === 0) ? 6 : (firstDayOfWeek - 1);
+    const prevMonthDays = new Date(currentYear, currentMonth - 1, 0).getDate();
+    
+    let gridHtml = '';
+    
+    // Leading padding days (previous month)
+    for (let i = startPadding - 1; i >= 0; i--) {
+        const dayNum = prevMonthDays - i;
+        gridHtml += `
+            <div class="min-h-[85px] sm:min-h-[95px] p-2 bg-gray-50 border border-gray-100 opacity-40 select-none">
+                <span class="text-xs font-semibold text-gray-400">${dayNum}</span>
+            </div>
+        `;
+    }
+    
+    // Current month days
+    for (let day = 1; day <= daysInMonth; day++) {
+        const dateStr = `${currentYear}-${String(currentMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        const dayData = byDate[dateStr] || {};
+        const isToday = (dateStr === wibToday.dateStr);
+        const onTimeCount = dayData.onTimeEmployees?.length || 0;
+        const lateCount = dayData.lateEmployees?.length || 0;
+        const absentCount = dayData.absentEmployees?.length || 0;
+        const totalPresent = dayData.totalPresent || 0;
+        
+        let cellBgClass = 'bg-white hover:bg-blue-50/60 border-gray-200';
+        let statusBadgeHtml = '';
+        
+        if (totalPresent > 0) {
+            if (lateCount === 0) {
+                cellBgClass = 'bg-emerald-50/30 hover:bg-emerald-50 border-emerald-200';
+            } else {
+                cellBgClass = 'bg-rose-50/30 hover:bg-rose-50 border-rose-200';
+            }
+            
+            statusBadgeHtml = `
+                <div class="mt-1 flex flex-col gap-1 text-[11px]">
+                    ${onTimeCount > 0 ? `
+                        <span class="inline-flex items-center px-1.5 py-0.5 rounded font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                            🟢 ${onTimeCount} Tepat
+                        </span>
+                    ` : ''}
+                    ${lateCount > 0 ? `
+                        <span class="inline-flex items-center px-1.5 py-0.5 rounded font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                            🔴 ${lateCount} Terlambat
+                        </span>
+                    ` : ''}
+                    ${absentCount > 0 && dateStr <= wibToday.dateStr ? `
+                        <span class="inline-flex items-center px-1.5 py-0.5 rounded font-medium bg-gray-100 text-gray-600 border border-gray-200">
+                            ⚪ ${absentCount} Belum
+                        </span>
+                    ` : ''}
+                </div>
+            `;
+        } else {
+            statusBadgeHtml = `
+                <div class="mt-2 text-center">
+                    <span class="text-[11px] text-gray-400 italic">⚪ Tidak Ada Absen</span>
+                </div>
+            `;
+        }
+        
+        const todayBadge = isToday ? `
+            <span class="px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wider bg-blue-600 text-white shadow-xs">
+                Hari Ini
+            </span>
+        ` : '';
+        
+        gridHtml += `
+            <div data-date="${dateStr}" class="admin-cal-day-cell cursor-pointer relative min-h-[85px] sm:min-h-[95px] p-2 bg-white rounded-lg border transition duration-150 transform hover:-translate-y-0.5 hover:shadow-md ${cellBgClass} ${isToday ? 'ring-2 ring-blue-500' : ''}">
+                <div class="flex items-center justify-between">
+                    <span class="text-sm font-bold ${isToday ? 'text-blue-600' : 'text-gray-800'}">
+                        ${day}
+                    </span>
+                    ${todayBadge}
+                </div>
+                ${statusBadgeHtml}
+            </div>
+        `;
+    }
+    
+    // Trailing padding days
+    const totalFilled = startPadding + daysInMonth;
+    const endPadding = (totalFilled % 7 === 0) ? 0 : (7 - (totalFilled % 7));
+    for (let day = 1; day <= endPadding; day++) {
+        gridHtml += `
+            <div class="min-h-[85px] sm:min-h-[95px] p-2 bg-gray-50 border border-gray-100 opacity-40 select-none">
+                <span class="text-xs font-semibold text-gray-400">${day}</span>
+            </div>
+        `;
+    }
+    
+    return gridHtml;
+}
+
+/**
  * Render Admin Calendar View
- * Allows admin to select ANY employee from SPX Soko Hub, filter by role, search,
- * and view their cards and 7-day calendar.
+ * Unified with admin dashboard theme (1 screen, clean light theme, role-filtered hub calendar)
  */
 function renderAdminCalendarView(container) {
     const monthName = MONTH_NAMES_ID[currentMonth - 1];
     const availableRoles = getAvailableRoles();
-    const filteredEmployees = getFilteredEmployeesForAdmin();
-    
-    // Ensure currentEmployee is set to one of the filtered employees if available
-    if (filteredEmployees.length > 0) {
-        const stillInList = filteredEmployees.some(e => 
-            currentEmployee && (e.employee_id === currentEmployee.employee_id || e.user_id === currentEmployee.user_id)
-        );
-        if (!stillInList) {
-            currentEmployee = filteredEmployees[0];
-            sessionStorage.setItem('spx_admin_selected_employee', currentEmployee.employee_id);
-        }
-    } else {
-        currentEmployee = null;
-    }
-    
-    // Process data for the selected employee
-    let byDate = {}, stats = {
-        totalDays: 0,
-        presentDays: 0,
-        onTimeDays: 0,
-        lateDays: 0,
-        absentDays: 0,
-        punctualityPercent: 0
-    }, daysInMonth = new Date(currentYear, currentMonth, 0).getDate();
-    
-    if (currentEmployee) {
-        const proc = getPersonalProcessedData();
-        byDate = proc.byDate;
-        stats = proc.stats;
-        daysInMonth = proc.daysInMonth;
-    }
-    
     const wibToday = getWIBDateParts();
-    const currentRole = currentEmployee ? currentEmployee.role : null;
-    const isMitra = isRiderMitraRole(currentRole);
-    const cutoff = getCutoffForRole(currentRole);
-    const gridHtml = currentEmployee ? buildCalendarGridHtml(byDate, daysInMonth, wibToday) : '';
+    
+    // Process aggregate data for selected role
+    const { byDate, stats, daysInMonth, roleEmployees } = getAdminRoleDataForMonth(selectedRoleFilter);
+    const gridHtml = buildAdminCalendarGridHtml(byDate, daysInMonth, wibToday);
+    
+    const isMitraRole = (selectedRoleFilter.trim().toLowerCase() === 'rider mitra');
+    const cutoffDisplay = isMitraRole ? '12:00 WIB' : '06:30 WIB';
     
     container.innerHTML = `
-        <div class="bg-gray-900 border border-gray-700/80 rounded-3xl p-4 sm:p-7 shadow-2xl backdrop-blur text-white space-y-6 animate-fadeIn">
+        <div class="bg-white rounded-lg shadow p-6 mb-6 border border-gray-200">
             
-            <!-- Section Header -->
-            <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-gray-800 pb-5">
+            <!-- Section Header & Month Navigator in 1 Row -->
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-gray-200 pb-4 mb-5">
                 <div>
-                    <div class="flex items-center space-x-2 mb-1.5">
-                        <span class="px-3 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wider bg-orange-500/20 text-orange-400 border border-orange-500/40">
-                            Hub Admin View
-                        </span>
-                        <span class="text-xs text-gray-400">Total Karyawan: <strong class="text-white">${allEmployees.length}</strong></span>
-                    </div>
-                    <h2 class="text-xl sm:text-2xl font-black text-white flex items-center gap-2">
-                        <span>📅</span> Widget Kalender Absensi Karyawan
-                    </h2>
-                    <p class="text-xs sm:text-sm text-gray-400 mt-1">
-                        Pilih karyawan SPX Soko Hub untuk memantau kalender kehadiran, kartu statistik, dan foto bukti scan wajah.
+                    <h3 class="text-lg sm:text-xl font-bold text-gray-800 flex items-center gap-2">
+                        <span class="text-blue-600 text-2xl">📅</span> Kalender Absensi Karyawan
+                    </h3>
+                    <p class="text-xs text-gray-500 mt-1">
+                        Pilih filter role di bawah (misal: Rider Dedicated, Rider Mitra), lalu klik tanggal pada kalender untuk melihat seluruh nama dan status kehadiran karyawan pada tanggal tersebut.
                     </p>
                 </div>
                 
+                <!-- Month Navigator -->
                 <div class="flex items-center space-x-2">
-                    <span class="text-xs text-gray-400">Toleransi Rider Mitra: <strong class="text-amber-400 font-bold">12:00 WIB</strong> | Lainnya: <strong class="text-blue-400 font-bold">06:30 WIB</strong></span>
+                    <button id="admin-cal-prev-month" class="p-2 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold transition flex items-center justify-center cursor-pointer border border-gray-300" title="Bulan Sebelumnya">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M15 19l-7-7 7-7"/></svg>
+                    </button>
+                    <span class="px-3 py-1.5 font-bold text-sm text-gray-800 bg-gray-50 rounded-lg border border-gray-200 min-w-[150px] text-center shadow-xs">
+                        ${monthName} ${currentYear}
+                    </span>
+                    <button id="admin-cal-next-month" class="p-2 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold transition flex items-center justify-center cursor-pointer border border-gray-300" title="Bulan Berikutnya">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 5l7 7-7 7"/></svg>
+                    </button>
+                    <button id="admin-cal-today-btn" class="px-3 py-1.5 rounded-lg bg-blue-50 border border-blue-200 hover:bg-blue-100 text-blue-700 text-xs font-bold transition cursor-pointer">
+                        Bulan Ini
+                    </button>
                 </div>
             </div>
 
-            <!-- Employee Selector & Filters -->
-            <div class="bg-gray-800/90 border border-gray-700/80 rounded-2xl p-4 sm:p-5 space-y-4 shadow-lg">
-                <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                    
-                    <!-- Role Filter Pills -->
-                    <div class="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs">
-                        <span class="text-xs font-bold text-gray-400 uppercase tracking-wider mr-1">Filter Role:</span>
+            <!-- Role Filter Pills Bar -->
+            <div class="flex flex-wrap items-center gap-2 mb-5">
+                <span class="text-xs font-bold text-gray-500 uppercase tracking-wider mr-1">Filter Kategori / Role:</span>
+                <button 
+                    type="button" 
+                    data-role="ALL" 
+                    class="admin-role-pill px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${selectedRoleFilter === 'ALL' ? 'bg-blue-600 text-white shadow-sm' : 'bg-gray-100 text-gray-700 hover:bg-gray-200 border border-gray-200'}"
+                >
+                    Semua Role (${allEmployees.length})
+                </button>
+                ${availableRoles.map(role => {
+                    const count = allEmployees.filter(e => (e.role || '').toLowerCase() === role.toLowerCase()).length;
+                    const isActive = (selectedRoleFilter.toLowerCase() === role.toLowerCase());
+                    return `
                         <button 
                             type="button" 
-                            data-role="ALL" 
-                            class="admin-role-pill px-3 py-1.5 rounded-xl font-bold transition cursor-pointer ${selectedRoleFilter === 'ALL' ? 'bg-orange-600 text-white shadow-md shadow-orange-600/30' : 'bg-gray-700/80 text-gray-300 hover:bg-gray-600'}"
+                            data-role="${role}" 
+                            class="admin-role-pill px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${isActive ? 'bg-blue-600 text-white shadow-sm' : 'bg-gray-100 text-gray-700 hover:bg-gray-200 border border-gray-200'}"
                         >
-                            Semua (${allEmployees.length})
+                            ${role} (${count})
                         </button>
-                        ${availableRoles.map(role => {
-                            const count = allEmployees.filter(e => (e.role || '').toLowerCase() === role.toLowerCase()).length;
-                            const isActive = (selectedRoleFilter.toLowerCase() === role.toLowerCase());
-                            return `
-                                <button 
-                                    type="button" 
-                                    data-role="${role}" 
-                                    class="admin-role-pill px-3 py-1.5 rounded-xl font-bold transition cursor-pointer ${isActive ? 'bg-orange-600 text-white shadow-md shadow-orange-600/30' : 'bg-gray-700/80 text-gray-300 hover:bg-gray-600'}"
-                                >
-                                    ${role} (${count})
-                                </button>
-                            `;
-                        }).join('')}
-                    </div>
-                    
-                    <!-- Search Box -->
-                    <div class="relative min-w-[220px]">
-                        <input 
-                            type="text" 
-                            id="admin-cal-search-input" 
-                            value="${employeeSearchQuery}"
-                            placeholder="🔍 Cari nama atau ID..." 
-                            class="w-full bg-gray-900 border border-gray-600 rounded-xl px-3.5 py-2 text-xs text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-orange-500"
-                        />
-                        ${employeeSearchQuery ? `
-                            <button id="admin-cal-clear-search" class="absolute right-2.5 top-2 text-gray-400 hover:text-white text-xs font-bold cursor-pointer">✕</button>
-                        ` : ''}
-                    </div>
-                </div>
+                    `;
+                }).join('')}
+            </div>
 
-                <!-- Dropdown Select -->
-                <div>
-                    <label class="block text-xs font-bold text-gray-400 uppercase tracking-wider mb-1.5">
-                        Pilih Karyawan (${filteredEmployees.length} dari ${allEmployees.length} Karyawan):
-                    </label>
-                    <select 
-                        id="admin-cal-employee-select" 
-                        class="w-full bg-gray-900 border-2 border-orange-500/60 rounded-xl px-4 py-3 text-white font-bold text-sm focus:outline-none focus:ring-2 focus:ring-orange-500 cursor-pointer shadow-md"
-                    >
-                        ${filteredEmployees.length === 0 ? `
-                            <option value="">Tidak ada karyawan sesuai filter / pencarian "${employeeSearchQuery}"</option>
-                        ` : filteredEmployees.map(emp => `
-                            <option value="${emp.employee_id}" ${currentEmployee && currentEmployee.employee_id === emp.employee_id ? 'selected' : ''}>
-                                [${emp.employee_id}] ${emp.name} — ${emp.role || 'Staff'}
-                            </option>
-                        `).join('')}
-                    </select>
+            <!-- Active Category & Cutoff Banner -->
+            <div class="bg-gray-50 border border-gray-200 rounded-lg p-3 mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div class="flex items-center space-x-2">
+                    <span class="font-bold text-gray-600">Kategori Aktif:</span>
+                    <span class="font-extrabold text-blue-700 text-sm">${selectedRoleFilter === 'ALL' ? 'Semua Role' : selectedRoleFilter}</span>
+                    <span class="text-gray-500">(${roleEmployees.length} Karyawan)</span>
+                </div>
+                <div class="flex items-center space-x-2">
+                    <span class="text-gray-500">Aturan Jam Masuk:</span>
+                    <span class="font-bold ${isMitraRole ? 'text-amber-800 bg-amber-100 border border-amber-300' : 'text-blue-800 bg-blue-100 border border-blue-300'} px-2.5 py-0.5 rounded-md">
+                        ${isMitraRole ? 'Batas: 12:00 WIB (Khusus Rider Mitra)' : 'Batas: 06:30 WIB'}
+                    </span>
                 </div>
             </div>
 
-            ${currentEmployee ? `
-                <!-- Selected Employee Profile & Cutoff Rule Banner -->
-                <div class="bg-gradient-to-r from-gray-800/95 via-gray-800 to-gray-850 border border-gray-700/80 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-lg">
-                    <div class="flex items-center space-x-3.5">
-                        <div class="w-12 h-12 rounded-2xl bg-gradient-to-tr from-orange-600 to-orange-400 flex items-center justify-center text-white font-black text-xl shadow-lg shadow-orange-500/30">
-                            👤
-                        </div>
-                        <div>
-                            <div class="flex items-center space-x-2">
-                                <h3 class="text-lg sm:text-xl font-black text-white">${currentEmployee.name}</h3>
-                                <span class="px-2.5 py-0.5 rounded-lg text-xs font-bold ${isMitra ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' : 'bg-blue-500/20 text-blue-300 border border-blue-500/40'}">
-                                    ${currentEmployee.role || 'Staff'}
-                                </span>
-                            </div>
-                            <p class="text-xs text-gray-300 mt-0.5">
-                                ID Karyawan: <span class="font-mono font-bold text-white">${currentEmployee.employee_id}</span>
-                            </p>
-                        </div>
+            <!-- 4 Monthly Stats Cards ("sertkan juga card nya") -->
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+                <!-- Card 1: Tepat Waktu -->
+                <div class="bg-white rounded-lg border border-emerald-200 p-4 shadow-xs hover:shadow transition">
+                    <div class="flex items-center justify-between mb-1">
+                        <span class="text-xs font-bold uppercase tracking-wider text-emerald-700">Tepat Waktu</span>
+                        <span class="text-xl">🟢</span>
                     </div>
-                    
-                    <!-- Cutoff Badge -->
-                    <div class="flex items-center space-x-2.5 bg-gray-900/90 border ${isMitra ? 'border-amber-500/50' : 'border-blue-500/50'} rounded-xl px-4 py-2.5 shadow-sm">
-                        <span class="text-2xl">${isMitra ? '🛵' : '🚗'}</span>
-                        <div>
-                            <p class="text-[10px] uppercase font-bold text-gray-400">Aturan Jam Masuk (WIB)</p>
-                            <p class="text-xs font-black ${isMitra ? 'text-amber-400' : 'text-blue-400'}">
-                                Batas: ${cutoff.display} ${isMitra ? '(Khusus Rider Mitra)' : ''}
-                            </p>
-                        </div>
+                    <div class="text-2xl sm:text-3xl font-extrabold text-gray-900">
+                        ${stats.onTimeCount}
+                        <span class="text-xs font-normal text-emerald-700 ml-1">Scan</span>
                     </div>
+                    <p class="text-[11px] text-gray-500 mt-1">Scan ≤ ${cutoffDisplay}</p>
                 </div>
 
-                <!-- Monthly Personal Stats Cards ("sertkan juga card nya") -->
-                <div class="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
-                    
-                    <!-- Card 1: Tepat Waktu (Hijau) -->
-                    <div class="bg-gradient-to-br from-emerald-950/40 via-gray-800 to-gray-800/90 border-2 border-emerald-500/60 rounded-2xl p-4 shadow-lg relative overflow-hidden">
-                        <div class="flex items-center justify-between mb-1">
-                            <span class="text-xs font-bold uppercase tracking-wider text-emerald-400">Tepat Waktu</span>
-                            <span class="text-xl">🟢</span>
-                        </div>
-                        <div class="text-2xl sm:text-3xl font-black text-white">
-                            ${stats.onTimeDays}
-                            <span class="text-xs font-normal text-emerald-300 ml-1">Hari</span>
-                        </div>
-                        <p class="text-[11px] text-gray-400 mt-1">Absen ≤ ${cutoff.display}</p>
-                        <div class="absolute -right-4 -bottom-4 w-16 h-16 bg-emerald-500/10 rounded-full blur-xl pointer-events-none"></div>
+                <!-- Card 2: Terlambat -->
+                <div class="bg-white rounded-lg border border-rose-200 p-4 shadow-xs hover:shadow transition">
+                    <div class="flex items-center justify-between mb-1">
+                        <span class="text-xs font-bold uppercase tracking-wider text-rose-700">Terlambat</span>
+                        <span class="text-xl">🔴</span>
                     </div>
-
-                    <!-- Card 2: Terlambat (Merah) -->
-                    <div class="bg-gradient-to-br from-rose-950/40 via-gray-800 to-gray-800/90 border-2 border-rose-500/60 rounded-2xl p-4 shadow-lg relative overflow-hidden">
-                        <div class="flex items-center justify-between mb-1">
-                            <span class="text-xs font-bold uppercase tracking-wider text-rose-400">Terlambat</span>
-                            <span class="text-xl">🔴</span>
-                        </div>
-                        <div class="text-2xl sm:text-3xl font-black text-white">
-                            ${stats.lateDays}
-                            <span class="text-xs font-normal text-rose-300 ml-1">Hari</span>
-                        </div>
-                        <p class="text-[11px] text-gray-400 mt-1">Absen > ${cutoff.display}</p>
-                        <div class="absolute -right-4 -bottom-4 w-16 h-16 bg-rose-500/10 rounded-full blur-xl pointer-events-none"></div>
+                    <div class="text-2xl sm:text-3xl font-extrabold text-gray-900">
+                        ${stats.lateCount}
+                        <span class="text-xs font-normal text-rose-700 ml-1">Scan</span>
                     </div>
-
-                    <!-- Card 3: Tanpa Absen -->
-                    <div class="bg-gradient-to-br from-gray-800 via-gray-800 to-gray-900 border border-gray-700 rounded-2xl p-4 shadow-lg relative overflow-hidden">
-                        <div class="flex items-center justify-between mb-1">
-                            <span class="text-xs font-bold uppercase tracking-wider text-gray-300">Tanpa Absen</span>
-                            <span class="text-xl">⚪</span>
-                        </div>
-                        <div class="text-2xl sm:text-3xl font-black text-white">
-                            ${stats.absentDays}
-                            <span class="text-xs font-normal text-gray-400 ml-1">Hari</span>
-                        </div>
-                        <p class="text-[11px] text-gray-400 mt-1">Libur / belum hadir</p>
-                    </div>
-
-                    <!-- Card 4: Total Hadir -->
-                    <div class="bg-gradient-to-br from-orange-950/40 via-gray-800 to-gray-800/90 border border-orange-500/40 rounded-2xl p-4 shadow-lg relative overflow-hidden">
-                        <div class="flex items-center justify-between mb-1">
-                            <span class="text-xs font-bold uppercase tracking-wider text-orange-400">Total Hadir</span>
-                            <span class="text-xl">📊</span>
-                        </div>
-                        <div class="text-2xl sm:text-3xl font-black text-white">
-                            ${stats.presentDays}
-                            <span class="text-xs font-normal text-orange-300 ml-1">
-                                (${stats.punctualityPercent}% Tepat)
-                            </span>
-                        </div>
-                        <p class="text-[11px] text-gray-400 mt-1">Dari ${stats.totalDays} hari bulan ini</p>
-                        <div class="absolute -right-4 -bottom-4 w-16 h-16 bg-orange-500/10 rounded-full blur-xl pointer-events-none"></div>
-                    </div>
-
+                    <p class="text-[11px] text-gray-500 mt-1">Scan > ${cutoffDisplay}</p>
                 </div>
 
-                <!-- Month Picker & Navigation -->
-                <div class="bg-gray-800/90 border border-gray-700/80 rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-md">
-                    <div class="flex items-center space-x-3">
-                        <button id="admin-cal-prev-month" class="p-2.5 rounded-xl bg-gray-700/80 hover:bg-gray-600 text-white font-bold transition flex items-center justify-center hover:scale-105 active:scale-95 cursor-pointer" title="Bulan Sebelumnya">
-                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M15 19l-7-7 7-7"/></svg>
-                        </button>
-                        
-                        <div class="text-center min-w-[170px]">
-                            <h3 class="text-xl font-black text-white tracking-wide">${monthName} ${currentYear}</h3>
-                        </div>
-                        
-                        <button id="admin-cal-next-month" class="p-2.5 rounded-xl bg-gray-700/80 hover:bg-gray-600 text-white font-bold transition flex items-center justify-center hover:scale-105 active:scale-95 cursor-pointer" title="Bulan Berikutnya">
-                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 5l7 7-7 7"/></svg>
-                        </button>
-                        
-                        <button id="admin-cal-today-btn" class="px-3.5 py-2 rounded-xl bg-blue-600/30 border border-blue-500/50 hover:bg-blue-600 text-blue-300 hover:text-white text-xs font-bold transition active:scale-95 cursor-pointer">
-                            Bulan Ini
-                        </button>
+                <!-- Card 3: Belum Hadir / Off -->
+                <div class="bg-white rounded-lg border border-gray-200 p-4 shadow-xs hover:shadow transition">
+                    <div class="flex items-center justify-between mb-1">
+                        <span class="text-xs font-bold uppercase tracking-wider text-gray-600">Belum Hadir / Off</span>
+                        <span class="text-xl">⚪</span>
                     </div>
-                    
-                    <div class="text-right text-xs text-gray-400">
-                        <span>Menampilkan kalender: <strong class="text-white">${currentEmployee.name}</strong> (${monthName} ${currentYear})</span>
+                    <div class="text-2xl sm:text-3xl font-extrabold text-gray-900">
+                        ${stats.absentCount}
+                        <span class="text-xs font-normal text-gray-500 ml-1">Karyawan</span>
                     </div>
+                    <p class="text-[11px] text-gray-500 mt-1">Tanpa rekaman scan</p>
                 </div>
 
-                <!-- Legend Section -->
-                <div class="bg-gray-800/80 border border-gray-700/80 rounded-2xl p-3 sm:p-4 shadow-sm">
-                    <div class="flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
-                        <span class="font-bold uppercase tracking-wider text-gray-400">Keterangan Warna:</span>
-                        <div class="flex flex-wrap items-center justify-center gap-2 sm:gap-4 font-semibold">
-                            <div class="flex items-center space-x-2 bg-emerald-950/60 border border-emerald-500/80 rounded-xl px-3 py-1 text-emerald-300">
-                                <span class="w-3 h-3 rounded-full bg-emerald-500"></span>
-                                <span>Warna Hijau : Tepat Waktu (${isMitra ? '≤ 12:00 WIB' : '≤ 06:30 WIB | Rider Mitra ≤ 12:00 WIB'})</span>
-                            </div>
-                            <div class="flex items-center space-x-2 bg-rose-950/60 border border-rose-500/80 rounded-xl px-3 py-1 text-rose-300">
-                                <span class="w-3 h-3 rounded-full bg-rose-500"></span>
-                                <span>Warna Merah : Terlambat (${isMitra ? '> 12:00 WIB' : '> 06:30 WIB | Rider Mitra > 12:00 WIB'})</span>
-                            </div>
-                            <div class="flex items-center space-x-2 bg-gray-800/90 border border-gray-600 rounded-xl px-3 py-1 text-gray-300">
-                                <span class="w-3 h-3 rounded-full bg-gray-500"></span>
-                                <span>Warna Abu-abu : Tidak Ada Absensi / Libur</span>
-                            </div>
-                        </div>
+                <!-- Card 4: Total Hadir -->
+                <div class="bg-white rounded-lg border border-blue-200 p-4 shadow-xs hover:shadow transition">
+                    <div class="flex items-center justify-between mb-1">
+                        <span class="text-xs font-bold uppercase tracking-wider text-blue-700">Total Hadir</span>
+                        <span class="text-xl">📊</span>
                     </div>
+                    <div class="text-2xl sm:text-3xl font-extrabold text-gray-900">
+                        ${stats.totalPresent}
+                        <span class="text-xs font-bold text-blue-600 ml-1">(${stats.punctualityPercent}% Tepat)</span>
+                    </div>
+                    <p class="text-[11px] text-gray-500 mt-1">Akumulasi scan bulan ini</p>
                 </div>
+            </div>
 
+            <!-- Legend & Instructions Bar -->
+            <div class="flex flex-wrap items-center justify-between gap-3 text-xs bg-gray-50 border border-gray-200 rounded-lg p-2.5 mb-4">
+                <span class="font-semibold text-gray-700 flex items-center gap-1.5">
+                    <span>💡</span> Klik tanggal kalender di bawah untuk melihat rincian seluruh nama karyawan pada tanggal tersebut
+                </span>
+                <div class="flex items-center space-x-3 text-[11px] font-semibold">
+                    <span class="inline-flex items-center text-emerald-700">🟢 Tepat Waktu</span>
+                    <span class="inline-flex items-center text-rose-700">🔴 Terlambat</span>
+                    <span class="inline-flex items-center text-gray-500">⚪ Belum Hadir / Off</span>
+                </div>
+            </div>
+
+            <!-- 7-Day Monthly Calendar Grid -->
+            <div class="border border-gray-200 rounded-lg overflow-hidden shadow-xs">
+                <!-- Day of Week Headers -->
+                <div class="grid grid-cols-7 bg-gray-100 text-center text-xs font-bold uppercase text-gray-700 py-2.5 border-b border-gray-200">
+                    ${DAY_NAMES_ID.map((name, idx) => `
+                        <div class="${idx >= 5 ? 'text-orange-600' : 'text-gray-700'}">
+                            ${name.slice(0, 3)}
+                        </div>
+                    `).join('')}
+                </div>
+                
                 <!-- Calendar Days Grid -->
-                <div class="bg-gray-800/90 border border-gray-700/80 rounded-2xl p-3 sm:p-6 shadow-2xl backdrop-blur">
-                    <div class="grid grid-cols-7 gap-1.5 sm:gap-3 mb-2 text-center">
-                        ${DAY_NAMES_ID.map((name, idx) => `
-                            <div class="py-2 text-xs sm:text-sm font-black tracking-wider uppercase ${idx >= 5 ? 'text-orange-400' : 'text-gray-300'}">
-                                ${name.slice(0, 3)}
-                            </div>
-                        `).join('')}
-                    </div>
-                    
-                    <div class="grid grid-cols-7 gap-1.5 sm:gap-3">
-                        ${gridHtml}
-                    </div>
+                <div class="grid grid-cols-7 gap-1.5 sm:gap-2 p-2 bg-gray-50">
+                    ${gridHtml}
                 </div>
-            ` : `
-                <div class="p-12 text-center bg-gray-800/50 border border-gray-700 rounded-2xl">
-                    <p class="text-base text-gray-400">Tidak ada karyawan yang dipilih atau cocok dengan filter.</p>
-                </div>
-            `}
+            </div>
             
         </div>
     `;
@@ -1161,44 +1269,253 @@ function renderAdminCalendarView(container) {
         });
     });
     
-    const searchInput = document.getElementById('admin-cal-search-input');
-    searchInput?.addEventListener('input', (e) => {
-        employeeSearchQuery = e.target.value;
-        renderCalendar();
-        const input = document.getElementById('admin-cal-search-input');
-        if (input) {
-            input.focus();
-            input.selectionStart = input.selectionEnd = input.value.length;
-        }
-    });
-    
-    document.getElementById('admin-cal-clear-search')?.addEventListener('click', () => {
-        employeeSearchQuery = '';
-        renderCalendar();
-    });
-    
-    const selectEl = document.getElementById('admin-cal-employee-select');
-    selectEl?.addEventListener('change', (e) => {
-        const empId = e.target.value;
-        if (!empId) return;
-        const found = findEmployeeById(empId);
-        if (found) {
-            currentEmployee = found;
-            sessionStorage.setItem('spx_admin_selected_employee', empId);
-            renderCalendar();
-        }
-    });
-    
     document.getElementById('admin-cal-prev-month')?.addEventListener('click', () => changeMonth(-1));
     document.getElementById('admin-cal-next-month')?.addEventListener('click', () => changeMonth(1));
     document.getElementById('admin-cal-today-btn')?.addEventListener('click', goToCurrentMonth);
     
-    container.querySelectorAll('.cal-day-cell').forEach(cell => {
+    // Clicking on ANY date cell opens the date roster modal
+    container.querySelectorAll('.admin-cal-day-cell').forEach(cell => {
         cell.addEventListener('click', () => {
             const dateStr = cell.getAttribute('data-date');
-            if (dateStr) openDayModal(dateStr);
+            if (dateStr) openAdminDateRosterModal(dateStr, selectedRoleFilter);
         });
     });
+}
+
+/**
+ * Open Date Roster Modal
+ * Displays all employees belonging to the selected role on this specific date
+ */
+export function openAdminDateRosterModal(dateStr, roleFilter = 'ALL') {
+    const formattedDate = formatIndonesianDate(dateStr);
+    const { byDate, roleEmployees } = getAdminRoleDataForMonth(roleFilter);
+    const dayData = byDate[dateStr] || {
+        onTimeEmployees: [],
+        lateEmployees: [],
+        absentEmployees: [],
+        totalPresent: 0
+    };
+    
+    const onTimeList = dayData.onTimeEmployees || [];
+    const lateList = dayData.lateEmployees || [];
+    const absentList = dayData.absentEmployees || [];
+    const totalEmployees = roleEmployees.length;
+    
+    // Combine list with status tag
+    const allItems = [
+        ...onTimeList.map(item => ({ ...item, statusKey: 'ON_TIME' })),
+        ...lateList.map(item => ({ ...item, statusKey: 'LATE' })),
+        ...absentList.map(item => ({ ...item, statusKey: 'ABSENT' }))
+    ];
+    
+    const isMitra = (roleFilter.trim().toLowerCase() === 'rider mitra');
+    const cutoffDisplay = isMitra ? '12:00 WIB (Khusus Rider Mitra)' : '06:30 WIB';
+    
+    const modalContainer = document.getElementById('admin-calendar-modal-container') || document.getElementById('calendar-modal-container');
+    if (!modalContainer) return;
+    
+    // Function to render table rows based on filter & search
+    function renderRows(statusFilter = 'ALL', searchQuery = '') {
+        let filtered = allItems;
+        if (statusFilter !== 'ALL') {
+            filtered = filtered.filter(it => it.statusKey === statusFilter);
+        }
+        if (searchQuery) {
+            const q = searchQuery.toLowerCase();
+            filtered = filtered.filter(it => 
+                (it.employee.name || '').toLowerCase().includes(q) ||
+                String(it.employee.employee_id || '').toLowerCase().includes(q)
+            );
+        }
+        
+        if (filtered.length === 0) {
+            return `
+                <tr>
+                    <td colspan="7" class="py-8 text-center text-gray-500 italic text-sm">
+                        Tidak ada data karyawan yang cocok dengan kriteria filter.
+                    </td>
+                </tr>
+            `;
+        }
+        
+        return filtered.map((it, idx) => {
+            const emp = it.employee;
+            const rec = it.record;
+            let statusBadge = '';
+            let timeDisplay = '-';
+            let diffDisplay = '-';
+            let photoCell = '<span class="text-gray-400 italic text-[11px]">Tidak ada foto</span>';
+            
+            if (it.statusKey === 'ON_TIME') {
+                statusBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">🟢 Tepat Waktu</span>';
+                timeDisplay = `<span class="font-bold text-emerald-700 text-sm">${rec.parsed.displayTime}</span>`;
+                diffDisplay = `<span class="text-emerald-600 text-xs">${rec.diffDesc}</span>`;
+                if (rec.photoUrl) {
+                    photoCell = `
+                        <div class="relative group cursor-pointer inline-block" onclick="window.open('${rec.photoUrl}', '_blank')">
+                            <img src="${rec.photoUrl}" alt="Foto Bukti" class="w-10 h-10 object-cover rounded-lg border border-gray-300 hover:scale-125 transition shadow-xs" onerror="this.parentElement.innerHTML='<span class=\\'text-gray-400 text-xs\\'>Error</span>'"/>
+                        </div>
+                    `;
+                }
+            } else if (it.statusKey === 'LATE') {
+                statusBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-rose-100 text-rose-800 border border-rose-300">🔴 Terlambat</span>';
+                timeDisplay = `<span class="font-bold text-rose-700 text-sm">${rec.parsed.displayTime}</span>`;
+                diffDisplay = `<span class="text-rose-600 text-xs font-semibold">${rec.diffDesc}</span>`;
+                if (rec.photoUrl) {
+                    photoCell = `
+                        <div class="relative group cursor-pointer inline-block" onclick="window.open('${rec.photoUrl}', '_blank')">
+                            <img src="${rec.photoUrl}" alt="Foto Bukti" class="w-10 h-10 object-cover rounded-lg border border-gray-300 hover:scale-125 transition shadow-xs" onerror="this.parentElement.innerHTML='<span class=\\'text-gray-400 text-xs\\'>Error</span>'"/>
+                        </div>
+                    `;
+                }
+            } else {
+                statusBadge = '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-700 border border-gray-300">⚪ Belum Hadir</span>';
+                timeDisplay = '<span class="text-gray-400">-</span>';
+                diffDisplay = '<span class="text-gray-400 italic">Belum ada scan</span>';
+            }
+            
+            return `
+                <tr class="hover:bg-gray-50/80 transition">
+                    <td class="py-2.5 px-3 text-gray-500 font-mono text-xs">${idx + 1}</td>
+                    <td class="py-2.5 px-3">
+                        <div class="font-bold text-gray-900 text-sm">${emp.name}</div>
+                        <div class="text-[11px] text-gray-500 font-mono">ID: ${emp.employee_id}</div>
+                    </td>
+                    <td class="py-2.5 px-3">
+                        <span class="px-2 py-0.5 rounded text-xs font-semibold ${isRiderMitraRole(emp.role) ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'}">
+                            ${emp.role || 'Staff'}
+                        </span>
+                    </td>
+                    <td class="py-2.5 px-3 font-mono">${timeDisplay}</td>
+                    <td class="py-2.5 px-3">${statusBadge}</td>
+                    <td class="py-2.5 px-3 text-xs">${diffDisplay}</td>
+                    <td class="py-2.5 px-3 text-center">${photoCell}</td>
+                </tr>
+            `;
+        }).join('');
+    }
+    
+    modalContainer.innerHTML = `
+        <div id="admin-date-modal-backdrop" class="fixed inset-0 bg-gray-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fadeIn">
+            <div class="bg-white rounded-2xl border border-gray-200 w-full max-w-5xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+                
+                <!-- Modal Header -->
+                <div class="flex items-center justify-between px-6 py-4 border-b border-gray-200 bg-gray-50">
+                    <div>
+                        <div class="flex items-center space-x-2">
+                            <span class="px-2.5 py-0.5 rounded-md text-xs font-bold ${isMitra ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-blue-100 text-blue-800 border border-blue-300'}">
+                                ${roleFilter === 'ALL' ? 'Semua Role' : roleFilter}
+                            </span>
+                            <span class="text-xs text-gray-500">Batas Masuk: <strong class="text-gray-800">${cutoffDisplay}</strong></span>
+                        </div>
+                        <h3 class="text-xl font-bold text-gray-800 mt-1">
+                            Daftar Kehadiran ${roleFilter === 'ALL' ? 'Seluruh Karyawan' : roleFilter}
+                        </h3>
+                        <p class="text-xs text-blue-600 font-semibold mt-0.5">${formattedDate}</p>
+                    </div>
+                    <button id="admin-date-modal-close" class="p-2 text-gray-400 hover:text-gray-700 hover:bg-gray-200 rounded-lg transition cursor-pointer" title="Tutup">
+                        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                    </button>
+                </div>
+                
+                <!-- Summary Filter Tabs & Search -->
+                <div class="p-4 border-b border-gray-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div class="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs">
+                        <button data-status="ALL" class="modal-status-tab px-3 py-1.5 rounded-lg font-bold transition cursor-pointer bg-blue-600 text-white shadow-xs">
+                            Semua (${totalEmployees})
+                        </button>
+                        <button data-status="ON_TIME" class="modal-status-tab px-3 py-1.5 rounded-lg font-bold transition cursor-pointer bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100">
+                            🟢 Tepat Waktu (${onTimeList.length})
+                        </button>
+                        <button data-status="LATE" class="modal-status-tab px-3 py-1.5 rounded-lg font-bold transition cursor-pointer bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100">
+                            🔴 Terlambat (${lateList.length})
+                        </button>
+                        <button data-status="ABSENT" class="modal-status-tab px-3 py-1.5 rounded-lg font-bold transition cursor-pointer bg-gray-100 text-gray-700 border border-gray-200 hover:bg-gray-200">
+                            ⚪ Belum Hadir (${absentList.length})
+                        </button>
+                    </div>
+                    
+                    <div class="relative min-w-[220px]">
+                        <input 
+                            type="text" 
+                            id="modal-emp-search-input" 
+                            placeholder="🔍 Cari nama atau ID..." 
+                            class="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                        />
+                    </div>
+                </div>
+                
+                <!-- Table of Employees -->
+                <div class="overflow-y-auto flex-1 p-4">
+                    <div class="border border-gray-200 rounded-lg overflow-hidden shadow-xs">
+                        <table class="w-full text-left text-xs text-gray-700">
+                            <thead class="bg-gray-100 text-gray-600 uppercase text-[11px] font-bold border-b border-gray-200 sticky top-0">
+                                <tr>
+                                    <th class="py-2.5 px-3">#</th>
+                                    <th class="py-2.5 px-3">Nama Karyawan</th>
+                                    <th class="py-2.5 px-3">Role</th>
+                                    <th class="py-2.5 px-3">Jam Masuk (WIB)</th>
+                                    <th class="py-2.5 px-3">Status</th>
+                                    <th class="py-2.5 px-3">Keterangan</th>
+                                    <th class="py-2.5 px-3 text-center">Foto Bukti</th>
+                                </tr>
+                            </thead>
+                            <tbody id="modal-emp-table-body" class="divide-y divide-gray-200 bg-white">
+                                ${renderRows('ALL', '')}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                
+                <!-- Modal Footer -->
+                <div class="px-6 py-3 border-t border-gray-200 bg-gray-50 flex justify-between items-center text-xs text-gray-500">
+                    <span>Klik pada foto thumbnail untuk membuka foto ukuran penuh di tab baru.</span>
+                    <button id="admin-date-modal-close-btn" class="px-5 py-2 bg-gray-700 hover:bg-gray-800 text-white rounded-lg font-bold transition cursor-pointer">
+                        Tutup
+                    </button>
+                </div>
+                
+            </div>
+        </div>
+    `;
+    
+    // Tab filtering inside modal
+    let activeStatusFilter = 'ALL';
+    let activeSearchQuery = '';
+    
+    const tbody = document.getElementById('modal-emp-table-body');
+    const searchInput = document.getElementById('modal-emp-search-input');
+    
+    modalContainer.querySelectorAll('.modal-status-tab').forEach(tab => {
+        tab.addEventListener('click', () => {
+            activeStatusFilter = tab.getAttribute('data-status');
+            modalContainer.querySelectorAll('.modal-status-tab').forEach(t => {
+                t.className = 'modal-status-tab px-3 py-1.5 rounded-lg font-bold transition cursor-pointer bg-gray-100 text-gray-700 border border-gray-200 hover:bg-gray-200';
+            });
+            tab.className = 'modal-status-tab px-3 py-1.5 rounded-lg font-bold transition cursor-pointer bg-blue-600 text-white shadow-xs';
+            if (tbody) tbody.innerHTML = renderRows(activeStatusFilter, activeSearchQuery);
+        });
+    });
+    
+    searchInput?.addEventListener('input', (e) => {
+        activeSearchQuery = e.target.value.trim();
+        if (tbody) tbody.innerHTML = renderRows(activeStatusFilter, activeSearchQuery);
+    });
+    
+    // Close handlers
+    document.getElementById('admin-date-modal-close')?.addEventListener('click', closeAdminDateModal);
+    document.getElementById('admin-date-modal-close-btn')?.addEventListener('click', closeAdminDateModal);
+    document.getElementById('admin-date-modal-backdrop')?.addEventListener('click', (e) => {
+        if (e.target.id === 'admin-date-modal-backdrop') closeAdminDateModal();
+    });
+}
+
+/**
+ * Close Admin Date Roster Modal
+ */
+export function closeAdminDateModal() {
+    const modalContainer = document.getElementById('admin-calendar-modal-container') || document.getElementById('calendar-modal-container');
+    if (modalContainer) modalContainer.innerHTML = '';
 }
 
 /**
