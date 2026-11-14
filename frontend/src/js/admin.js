@@ -39,6 +39,10 @@ import {
     getCurrentPosition
 } from './gps.js';
 
+import {
+    initAdminCalendarWidget
+} from './calendar-widget.js';
+
 // DOM Elements
 let tabButtons, tabContents;
 let dashboardTab, attendanceTab, employeesTab, recordsTab, hubSettingsTab, rosterTab, offScheduleTab;
@@ -236,6 +240,28 @@ function setupEventListeners() {
             switchTab(tabName);
         });
     });
+
+    // Kalender Absensi Navigation & Quick Action
+    const navCalBtn = document.getElementById('nav-calendar-btn');
+    if (navCalBtn) {
+        navCalBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            switchTab('dashboard');
+            closeMobileSidebar();
+            setTimeout(() => {
+                const el = document.getElementById('admin-calendar-widget-section');
+                if (el) el.scrollIntoView({ behavior: 'smooth' });
+            }, 100);
+        });
+    }
+    
+    const quickCalBtn = document.getElementById('quick-action-calendar');
+    if (quickCalBtn) {
+        quickCalBtn.addEventListener('click', () => {
+            const el = document.getElementById('admin-calendar-widget-section');
+            if (el) el.scrollIntoView({ behavior: 'smooth' });
+        });
+    }
     
     if (mobileSidebarToggle) {
         mobileSidebarToggle.addEventListener('click', (e) => {
@@ -502,6 +528,14 @@ async function loadDashboardData() {
         
         updateStatsCards();
         renderTodayAttendancePreview();
+        
+        // Initialize Calendar Widget in Admin Dashboard
+        try {
+            await initAdminCalendarWidget('admin-calendar-widget-container');
+        } catch (calErr) {
+            console.error('Failed to init admin calendar widget', calErr);
+        }
+        
         hideLoading();
     } catch (error) {
         hideLoading();
