@@ -721,13 +721,15 @@ function showSuccessNotification(data) {
         notificationName.classList.remove('text-yellow-300');
     }
     
-    // Check if role is any type of Rider
-    const roleStr = (data.role || '').toLowerCase();
+    // Check if role is Rider or Driver Dedicated (kurir yang wajib Pre-Trip)
+    const roleStr = (data.role || '').trim().toLowerCase();
     const isRider = roleStr.includes('rider dedicated') ||
                     roleStr.includes('rider mitra') ||
                     roleStr.includes('rider plus');
+    const isDriverDedicated = roleStr.includes('driver dedicated');
+    const needsPretrip = isRider || isDriverDedicated;
     
-    const needsWarning = data.role === 'Rider Dedicated' || data.role === 'Driver Dedicated';
+    const needsWarning = isRider || isDriverDedicated || roleStr.includes('driver mitra');
     
     let timeHtml = `
         <div class="space-y-1">
@@ -744,7 +746,7 @@ function showSuccessNotification(data) {
     if (needsWarning) {
         timeHtml += `
             <span class="text-yellow-300 font-bold mt-2 block text-xs bg-black/30 rounded-lg p-2">
-                ⚠️ Jangan Lupa Clock in di Aplikasi Driver!
+                ⚠️ Jangan Lupa Absen / Clock-In di Aplikasi SPX EXPRESS untuk Driver!
             </span>
         `;
     }
@@ -768,9 +770,9 @@ function showSuccessNotification(data) {
     notificationElement.classList.remove('hidden');
     notificationContent.style.transform = 'scale(1)';
     
-    // Show popup and redirect for Rider roles
-    if (isRider) {
-        console.log('[Rider Check] Will show pretrip popup in 1.8s');
+    // Show confirmation & pretrip popup for Rider roles and Driver Dedicated
+    if (needsPretrip) {
+        console.log('[Courier Check] Will show SPX Driver App check & pretrip popup in 1.8s for:', data.role);
         setTimeout(() => {
             showRiderPretripPopup(data);
         }, 1800);
@@ -783,10 +785,17 @@ function showSuccessNotification(data) {
 }
 
 /**
- * Show popup for Rider to fill pretrip form
+ * Show confirmation popup for Courier (All Riders & Driver Dedicated)
+ * Asks if they have clocked in on the SPX EXPRESS Driver app first before redirecting to Pre-Trip form:
+ * - Driver Dedicated -> https://bit.ly/Pretrip-LMFM-JaTengTim2
+ * - Rider (Dedicated, Mitra, Plus) -> Google Form Pre-Trip Rider
  */
 function showRiderPretripPopup(data) {
     console.log('[Popup] showRiderPretripPopup called for:', data.role);
+    
+    // Remove any existing popup first
+    const existingPopup = document.getElementById('rider-pretrip-popup');
+    if (existingPopup) existingPopup.remove();
     
     // Hide success notification first
     if (notificationContent) {
@@ -796,76 +805,144 @@ function showRiderPretripPopup(data) {
         }, 300);
     }
     
+    const roleStr = (data.role || '').trim().toLowerCase();
+    const isDriverDedicated = roleStr.includes('driver dedicated');
+    
+    // Determine target Pre-Trip URL based on role
+    const pretripUrl = isDriverDedicated
+        ? 'https://bit.ly/Pretrip-LMFM-JaTengTim2'
+        : 'https://docs.google.com/forms/d/e/1FAIpQLSfY3Ne0kfEQqMyYIwOJGwArmMUqiU-1nnD78OFi1BzjL2JTFQ/viewform';
+    
+    const roleLabel = data.role || 'Kurir SPX';
+    
     const popup = document.createElement('div');
     popup.id = 'rider-pretrip-popup';
-    popup.className = 'fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50 p-4';
+    popup.className = 'fixed inset-0 bg-black/85 backdrop-blur-sm flex items-center justify-center z-50 p-4';
     popup.style.animation = 'fadeIn 0.3s ease-in-out';
     
+    // Step 1: Ask whether courier has already clocked in on SPX EXPRESS Driver App
     popup.innerHTML = `
-        <div class="bg-gray-800 border border-gray-700 rounded-3xl p-6 sm:p-8 max-w-md w-full text-center shadow-2xl transform transition-all" 
+        <div class="bg-gray-900 border border-gray-700 rounded-3xl p-6 sm:p-8 max-w-md w-full text-center shadow-2xl transform transition-all" 
              style="animation: slideUp 0.3s ease-out;">
-            <div class="mb-5">
-                <div class="text-5xl mb-3">📋</div>
-                <h2 class="text-xl sm:text-2xl font-black text-white mb-2">Penting untuk ${data.role}!</h2>
-                <p class="text-sm font-bold text-rose-400 mb-3 bg-rose-950/40 border border-rose-500/40 rounded-xl p-3">
-                    AGAR TIDAK ADA POTONGAN<br>
-                    WAJIB ISI PRETRIP SEBELUM AT
-                </p>
-                <p class="text-xs text-gray-300">
-                    Anda akan diarahkan ke form Pre-Trip dalam
-                </p>
-                <p id="countdown-timer" class="text-4xl font-black text-orange-500 my-2">5</p>
-                <p class="text-[11px] text-gray-400">detik</p>
+            
+            <!-- STEP 1: Question View -->
+            <div id="pretrip-step-question">
+                <div class="mb-5">
+                    <div class="w-16 h-16 bg-orange-600/20 border border-orange-500/40 rounded-2xl flex items-center justify-center mx-auto mb-3 text-4xl">
+                        📱
+                    </div>
+                    <span class="inline-block px-3 py-1 rounded-full text-[11px] font-bold bg-orange-950/80 text-orange-300 border border-orange-700/60 mb-2">
+                        ${roleLabel}
+                    </span>
+                    <h2 class="text-xl sm:text-2xl font-black text-white mb-3">
+                        Cek Absen Aplikasi Driver
+                    </h2>
+                    
+                    <div class="bg-amber-950/50 border-2 border-amber-500/60 rounded-2xl p-4 mb-3">
+                        <p class="text-sm sm:text-base font-extrabold text-amber-300 leading-snug">
+                            Apakah Anda sudah melakukan Absen / Clock-In di aplikasi <span class="text-white underline decoration-orange-400">SPX EXPRESS untuk Driver</span>?
+                        </p>
+                        <p class="text-xs text-amber-200/80 mt-1.5">
+                            Pastikan jangan sampai terlewat sebelum mengisi form Pre-Trip!
+                        </p>
+                    </div>
+                    
+                    <div class="bg-rose-950/40 border border-rose-500/40 rounded-xl p-3">
+                        <p class="text-xs font-bold text-rose-300">
+                            📋 AGAR TIDAK ADA POTONGAN<br>
+                            WAJIB ISI PRETRIP SEBELUM AT
+                        </p>
+                    </div>
+                </div>
+                
+                <div class="space-y-2.5">
+                    <button id="btn-already-clockedin" 
+                            class="w-full bg-gradient-to-r from-emerald-600 to-green-500 hover:from-emerald-500 hover:to-green-400 text-white font-black py-3.5 px-5 rounded-xl transition-all transform hover:scale-[1.02] active:scale-[0.98] shadow-lg shadow-emerald-600/30 text-sm cursor-pointer flex items-center justify-center space-x-2">
+                        <span>✅ Sudah Absen di Aplikasi Driver (Lanjut Pre-Trip)</span>
+                    </button>
+                    
+                    <button id="btn-not-yet-clockedin" 
+                            class="w-full bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white font-bold py-3.5 px-5 rounded-xl transition-all transform hover:scale-[1.02] active:scale-[0.98] shadow-lg shadow-rose-600/30 text-sm cursor-pointer flex items-center justify-center space-x-2">
+                        <span>❌ Belum Absen di Aplikasi Driver</span>
+                    </button>
+                </div>
             </div>
             
-            <div class="space-y-2">
-                <button id="goto-pretrip-btn" 
-                        class="w-full bg-gradient-to-r from-orange-600 to-orange-500 hover:from-orange-500 hover:to-orange-400 text-white font-bold py-3.5 px-6 rounded-xl transition-all transform hover:scale-[1.02] active:scale-[0.98] shadow-lg shadow-orange-600/30 text-sm">
-                    📋 Isi Pre-Trip Sekarang
-                </button>
+            <!-- STEP 2: Warning View if Courier has NOT clocked in yet -->
+            <div id="pretrip-step-warning" class="hidden">
+                <div class="mb-5">
+                    <div class="w-16 h-16 bg-rose-600/20 border border-rose-500/50 rounded-2xl flex items-center justify-center mx-auto mb-3 text-4xl animate-bounce">
+                        ⚠️
+                    </div>
+                    <h2 class="text-xl sm:text-2xl font-black text-rose-400 mb-2">
+                        Wajib Absen di Aplikasi Driver Dulu!
+                    </h2>
+                    <div class="bg-rose-950/60 border-2 border-rose-500/60 rounded-2xl p-4 mb-4 text-left space-y-2">
+                        <p class="text-xs sm:text-sm font-bold text-white leading-relaxed">
+                            1. Buka aplikasi <span class="text-orange-400 font-black">SPX EXPRESS untuk Driver</span> di HP Anda sekarang.
+                        </p>
+                        <p class="text-xs sm:text-sm font-bold text-white leading-relaxed">
+                            2. Lakukan <span class="text-emerald-400 font-black">Clock-In / Absen Masuk</span> agar tidak terlewat.
+                        </p>
+                        <p class="text-xs sm:text-sm font-bold text-white leading-relaxed">
+                            3. Setelah selesai Clock-In, klik tombol hijau di bawah untuk lanjut mengisi <span class="text-amber-300 font-black">Form Pre-Trip</span>.
+                        </p>
+                    </div>
+                </div>
                 
-                <button id="close-popup-btn" 
-                        class="w-full bg-gray-700 hover:bg-gray-600 text-gray-200 hover:text-white font-semibold py-2.5 px-4 rounded-xl text-xs transition">
-                    Nanti Saja (Kembali ke Sistem)
-                </button>
+                <div class="space-y-2.5">
+                    <button id="btn-proceed-after-clockin" 
+                            class="w-full bg-gradient-to-r from-emerald-600 to-green-500 hover:from-emerald-500 hover:to-green-400 text-white font-black py-3.5 px-5 rounded-xl transition-all transform hover:scale-[1.02] active:scale-[0.98] shadow-lg shadow-emerald-600/30 text-sm cursor-pointer">
+                        ✅ Saya Sudah Clock-In, Lanjut Isi Pre-Trip
+                    </button>
+                    
+                    <button id="close-popup-btn" 
+                            class="w-full bg-gray-700 hover:bg-gray-600 text-gray-200 hover:text-white font-semibold py-2.5 px-4 rounded-xl text-xs transition cursor-pointer">
+                        Tutup & Kembali ke Sistem Absensi
+                    </button>
+                </div>
             </div>
+            
         </div>
     `;
     
     document.body.appendChild(popup);
     
-    const googleFormUrl = 'https://docs.google.com/forms/d/e/1FAIpQLSfY3Ne0kfEQqMyYIwOJGwArmMUqiU-1nnD78OFi1BzjL2JTFQ/viewform';
-    
-    // Countdown timer and auto-redirect
-    let countdown = 5;
-    const countdownElement = document.getElementById('countdown-timer');
-    const countdownInterval = setInterval(() => {
-        countdown--;
-        if (countdownElement) {
-            countdownElement.textContent = countdown;
-        }
-        
-        if (countdown <= 0) {
-            clearInterval(countdownInterval);
-            console.log('[Popup] Countdown finished, auto-redirecting...');
-            window.location.href = googleFormUrl;
-        }
-    }, 1000);
-    
-    // Button handlers
-    const gotoBtn = document.getElementById('goto-pretrip-btn');
+    const stepQuestion = document.getElementById('pretrip-step-question');
+    const stepWarning = document.getElementById('pretrip-step-warning');
+    const btnAlready = document.getElementById('btn-already-clockedin');
+    const btnNotYet = document.getElementById('btn-not-yet-clockedin');
+    const btnProceedAfter = document.getElementById('btn-proceed-after-clockin');
     const closeBtn = document.getElementById('close-popup-btn');
     
-    if (gotoBtn) {
-        gotoBtn.addEventListener('click', () => {
-            clearInterval(countdownInterval);
-            window.location.href = googleFormUrl;
+    // Handler 1: Already clocked in on SPX Express Driver app -> Immediately redirect to Pre-Trip link
+    if (btnAlready) {
+        btnAlready.addEventListener('click', () => {
+            console.log(`[Popup] Courier (${roleLabel}) confirmed SPX Driver App check-in. Redirecting to:`, pretripUrl);
+            window.location.href = pretripUrl;
         });
     }
     
+    // Handler 2: Not yet clocked in -> Show reminder warning screen first
+    if (btnNotYet) {
+        btnNotYet.addEventListener('click', () => {
+            console.log(`[Popup] Courier (${roleLabel}) has NOT clocked in yet. Showing reminder step.`);
+            stepQuestion?.classList.add('hidden');
+            stepWarning?.classList.remove('hidden');
+        });
+    }
+    
+    // Handler 3: Proceed to Pre-Trip after completing Clock-In
+    if (btnProceedAfter) {
+        btnProceedAfter.addEventListener('click', () => {
+            console.log(`[Popup] Courier (${roleLabel}) completed Clock-In. Redirecting to:`, pretripUrl);
+            window.location.href = pretripUrl;
+        });
+    }
+    
+    // Handler 4: Close modal and return to scanner
     if (closeBtn) {
         closeBtn.addEventListener('click', () => {
-            clearInterval(countdownInterval);
             popup.style.animation = 'fadeOut 0.3s ease-in-out';
             setTimeout(() => {
                 popup.remove();
@@ -875,6 +952,9 @@ function showRiderPretripPopup(data) {
         });
     }
 }
+
+// Expose helper for testing popup flow per role
+window.showRiderPretripPopup = showRiderPretripPopup;
 
 function showErrorNotification(message) {
     if (!notificationContent || !notificationElement) return;
