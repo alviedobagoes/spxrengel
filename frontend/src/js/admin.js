@@ -41,7 +41,7 @@ import {
 
 import {
     initAdminCalendarWidget
-} from './calendar-widget.js?v=2026111406';
+} from './calendar-widget.js?v=2026111407';
 
 // DOM Elements
 let tabButtons, tabContents;
@@ -57,6 +57,7 @@ let dateRangeForm, startDateInput, endDateInput, filterBtn;
 let searchNameInput, searchEmployeeInput;
 let exportBtn, exportRecordsBtn, refreshBtn;
 let mobileSidebarToggle, mobileSidebar;
+let darkModeToggle, themeMoonIcon, themeSunIcon;
 
 // Export Modal Elements
 let exportModal, exportForm, exportStartDate, exportEndDate, cancelExportBtn;
@@ -95,6 +96,7 @@ let tabsLoaded = {
 async function init() {
     try {
         getDOMElements();
+        initTheme(); // Initialize dark/light mode
         // Restore desktop collapsed sidebar preference
         if (window.innerWidth >= 768 && mobileSidebar) {
             try {
@@ -190,6 +192,11 @@ function getDOMElements() {
     
     mobileSidebarToggle = document.getElementById('mobile-sidebar-toggle');
     mobileSidebar = document.getElementById('mobile-sidebar');
+    
+    // Dark Mode Elements
+    darkModeToggle = document.getElementById('dark-mode-toggle');
+    themeMoonIcon = document.getElementById('theme-moon-icon');
+    themeSunIcon = document.getElementById('theme-sun-icon');
 
     // Export Modal Elements
     exportModal = document.getElementById('export-modal');
@@ -275,6 +282,15 @@ function setupEventListeners() {
         mobileSidebarToggle.addEventListener('click', (e) => {
             e.preventDefault();
             toggleMobileSidebar();
+        });
+    }
+    
+    // Dark Mode Toggle Listener
+    if (darkModeToggle) {
+        darkModeToggle.addEventListener('click', (e) => {
+            e.preventDefault();
+            const isDark = document.documentElement.classList.contains('dark');
+            setTheme(!isDark);
         });
     }
     
@@ -519,6 +535,35 @@ function closeMobileSidebar() {
     if (window.innerWidth < 768) {
         mobileSidebar.classList.remove('sidebar-open');
         if (backdrop) backdrop.classList.remove('active');
+    }
+}
+
+/**
+ * Initialize theme (Dark / Light)
+ */
+function initTheme() {
+    const savedTheme = localStorage.getItem('admin_theme');
+    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const isDark = (savedTheme === 'dark') || (!savedTheme && prefersDark);
+    setTheme(isDark);
+}
+
+/**
+ * Apply Dark or Light theme
+ */
+function setTheme(isDark) {
+    if (isDark) {
+        document.documentElement.classList.add('dark');
+        localStorage.setItem('admin_theme', 'dark');
+        if (themeMoonIcon) themeMoonIcon.classList.add('hidden');
+        if (themeSunIcon) themeSunIcon.classList.remove('hidden');
+        if (darkModeToggle) darkModeToggle.setAttribute('title', 'Ganti ke Mode Terang');
+    } else {
+        document.documentElement.classList.remove('dark');
+        localStorage.setItem('admin_theme', 'light');
+        if (themeMoonIcon) themeMoonIcon.classList.remove('hidden');
+        if (themeSunIcon) themeSunIcon.classList.add('hidden');
+        if (darkModeToggle) darkModeToggle.setAttribute('title', 'Ganti ke Mode Gelap');
     }
 }
 

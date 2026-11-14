@@ -9,8 +9,24 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <link rel="alternate icon" href="/favicon.ico">
     
-    <!-- Tailwind CSS -->
+    <!-- Tailwind CSS with Dark Mode Class Support -->
     <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class'
+        };
+    </script>
+    <script>
+        // Check saved theme or system preference immediately to avoid flash of white
+        (function() {
+            const savedTheme = localStorage.getItem('admin_theme');
+            if (savedTheme === 'dark' || (!savedTheme && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+                document.documentElement.classList.add('dark');
+            } else {
+                document.documentElement.classList.remove('dark');
+            }
+        })();
+    </script>
     
     <style>
         .sidebar {
@@ -62,6 +78,268 @@
             .sidebar-backdrop.active {
                 display: block;
             }
+        }
+
+        /* ========================================================= */
+        /* DARK MODE THEME STYLING                                  */
+        /* ========================================================= */
+        html.dark body {
+            background-color: #0f172a !important; /* Slate 900 */
+            color: #f1f5f9;
+        }
+        
+        html.dark main {
+            background-color: #0f172a !important;
+        }
+        
+        html.dark header {
+            background-color: #1e293b !important;
+            border-color: #334155 !important;
+        }
+        
+        html.dark header #page-title {
+            color: #f8fafc !important;
+        }
+        
+        html.dark header #current-date {
+            color: #94a3b8 !important;
+        }
+        
+        html.dark header #current-time {
+            color: #f1f5f9 !important;
+        }
+        
+        html.dark #refresh-btn {
+            color: #cbd5e1 !important;
+        }
+        html.dark #refresh-btn:hover {
+            background-color: #334155 !important;
+            color: #38bdf8 !important;
+        }
+
+        html.dark #mobile-sidebar-toggle {
+            color: #cbd5e1 !important;
+        }
+        html.dark #mobile-sidebar-toggle:hover {
+            background-color: #334155 !important;
+            color: #38bdf8 !important;
+        }
+
+        html.dark #dark-mode-toggle {
+            color: #cbd5e1 !important;
+        }
+        html.dark #dark-mode-toggle:hover {
+            background-color: #334155 !important;
+            color: #fbbf24 !important;
+        }
+
+        /* Dark mode for white cards */
+        html.dark .bg-white {
+            background-color: #1e293b !important;
+            border-color: #334155 !important;
+            color: #f1f5f9;
+        }
+
+        html.dark .text-gray-900,
+        html.dark .text-gray-800 {
+            color: #f8fafc !important;
+        }
+
+        html.dark .text-gray-700 {
+            color: #e2e8f0 !important;
+        }
+
+        html.dark .text-gray-600 {
+            color: #cbd5e1 !important;
+        }
+
+        html.dark .text-gray-500 {
+            color: #94a3b8 !important;
+        }
+
+        html.dark .border-gray-200,
+        html.dark .border-gray-300,
+        html.dark .border-gray-100 {
+            border-color: #334155 !important;
+        }
+
+        html.dark .bg-gray-50,
+        html.dark .bg-gray-100 {
+            background-color: #0f172a !important;
+        }
+
+        /* Stats numbers in dark mode */
+        html.dark .text-indigo-600 { color: #818cf8 !important; }
+        html.dark .text-green-600 { color: #4ade80 !important; }
+        html.dark .text-yellow-600 { color: #facc15 !important; }
+        html.dark .text-purple-600 { color: #c084fc !important; }
+        html.dark .text-blue-600 { color: #60a5fa !important; }
+
+        /* Badges in dark mode */
+        html.dark .bg-emerald-100 {
+            background-color: rgba(6, 78, 59, 0.6) !important;
+            color: #6ee7b7 !important;
+            border-color: rgba(16, 185, 129, 0.5) !important;
+        }
+
+        html.dark .bg-rose-100 {
+            background-color: rgba(136, 19, 55, 0.6) !important;
+            color: #fda4af !important;
+            border-color: rgba(244, 63, 94, 0.5) !important;
+        }
+
+        html.dark .bg-amber-100 {
+            background-color: rgba(120, 53, 15, 0.6) !important;
+            color: #fde68a !important;
+            border-color: rgba(245, 158, 11, 0.5) !important;
+        }
+
+        html.dark .bg-yellow-100 {
+            background-color: rgba(113, 63, 18, 0.6) !important;
+            color: #fef08a !important;
+            border-color: rgba(234, 179, 8, 0.5) !important;
+        }
+
+        html.dark .bg-blue-100 {
+            background-color: rgba(30, 58, 138, 0.6) !important;
+            color: #93c5fd !important;
+            border-color: rgba(59, 130, 246, 0.5) !important;
+        }
+
+        html.dark .bg-indigo-100 {
+            background-color: rgba(49, 46, 129, 0.6) !important;
+            color: #c7d2fe !important;
+            border-color: rgba(99, 102, 241, 0.5) !important;
+        }
+
+        html.dark .bg-purple-100 {
+            background-color: rgba(88, 28, 135, 0.6) !important;
+            color: #e9d5ff !important;
+            border-color: rgba(168, 85, 247, 0.5) !important;
+        }
+
+        html.dark .bg-green-100 {
+            background-color: rgba(20, 83, 45, 0.6) !important;
+            color: #86efac !important;
+            border-color: rgba(34, 197, 94, 0.5) !important;
+        }
+
+        html.dark .bg-red-100 {
+            background-color: rgba(127, 29, 29, 0.6) !important;
+            color: #fca5a5 !important;
+            border-color: rgba(239, 68, 68, 0.5) !important;
+        }
+
+        /* Quick action buttons in dark mode */
+        html.dark .border-dashed {
+            border-color: #475569 !important;
+        }
+
+        html.dark .border-dashed:hover {
+            background-color: #334155 !important;
+        }
+
+        /* Tables in dark mode */
+        html.dark table {
+            color: #e2e8f0;
+        }
+
+        html.dark table thead th {
+            background-color: #0f172a !important;
+            color: #cbd5e1 !important;
+            border-color: #334155 !important;
+        }
+
+        html.dark table tbody tr {
+            background-color: #1e293b !important;
+            border-color: #334155 !important;
+        }
+
+        html.dark table tbody tr:hover {
+            background-color: #334155 !important;
+        }
+
+        html.dark .divide-gray-200 > :not([hidden]) ~ :not([hidden]) {
+            border-color: #334155 !important;
+        }
+
+        /* Inputs, selects, and textareas */
+        html.dark input[type="text"],
+        html.dark input[type="password"],
+        html.dark input[type="date"],
+        html.dark input[type="time"],
+        html.dark select,
+        html.dark textarea {
+            background-color: #0f172a !important;
+            border-color: #475569 !important;
+            color: #f8fafc !important;
+        }
+
+        html.dark input::placeholder {
+            color: #64748b !important;
+        }
+
+        /* Modals in dark mode */
+        html.dark #pin-modal .bg-white,
+        html.dark #export-modal .bg-white,
+        html.dark #delete-modal .bg-white,
+        html.dark #copy-roster-date-modal .bg-white {
+            background-color: #1e293b !important;
+            color: #f8fafc !important;
+            border: 1px solid #334155;
+        }
+
+        /* Role pills in Calendar Widget */
+        html.dark .admin-role-pill:not(.bg-blue-600) {
+            background-color: #0f172a !important;
+            border-color: #334155 !important;
+            color: #cbd5e1 !important;
+        }
+
+        html.dark .admin-role-pill:not(.bg-blue-600):hover {
+            background-color: #334155 !important;
+            color: #38bdf8 !important;
+        }
+
+        /* Calendar Grid in Dark Mode */
+        html.dark .admin-cal-day-cell {
+            background-color: #1e293b;
+            border-color: #334155;
+        }
+
+        html.dark .admin-cal-day-cell:hover {
+            background-color: #334155 !important;
+        }
+
+        html.dark .admin-cal-day-cell.bg-emerald-50\/30 {
+            background-color: rgba(6, 78, 59, 0.3) !important;
+            border-color: rgba(16, 185, 129, 0.4) !important;
+        }
+
+        html.dark .admin-cal-day-cell.bg-rose-50\/30 {
+            background-color: rgba(136, 19, 55, 0.3) !important;
+            border-color: rgba(244, 63, 94, 0.4) !important;
+        }
+
+        html.dark .admin-cal-day-cell.bg-amber-50\/30 {
+            background-color: rgba(120, 53, 15, 0.3) !important;
+            border-color: rgba(245, 158, 11, 0.4) !important;
+        }
+
+        /* Date Roster Modal in Dark Mode */
+        html.dark #admin-date-modal-backdrop .bg-white {
+            background-color: #1e293b !important;
+            border-color: #334155 !important;
+            color: #f8fafc;
+        }
+
+        html.dark #admin-date-modal-backdrop .bg-gray-50 {
+            background-color: #0f172a !important;
+            border-color: #334155 !important;
+        }
+
+        html.dark #admin-date-modal-backdrop .divide-gray-200 > :not([hidden]) ~ :not([hidden]) {
+            border-color: #334155 !important;
         }
     </style>
 </head>
@@ -204,16 +482,32 @@
                         <div class="h-8 w-px bg-gray-300 hidden sm:block"></div>
                         <h2 id="page-title" class="text-xl sm:text-2xl font-bold text-gray-800">Dashboard</h2>
                     </div>
-                    <div class="flex items-center space-x-2 sm:space-x-4">
+                    <div class="flex items-center space-x-2 sm:space-x-3">
                         <div class="text-right hidden md:block">
                             <p id="current-date" class="text-sm text-gray-600">Loading...</p>
                             <p id="current-time" class="text-sm font-semibold text-gray-800">00:00:00</p>
                         </div>
                         <button id="refresh-btn" 
-                                class="p-2 rounded-lg hover:bg-gray-100 text-gray-600 hover:text-blue-600 transition-colors"
-                                aria-label="Refresh Data">
+                                class="p-2 rounded-lg hover:bg-gray-100 text-gray-600 hover:text-blue-600 transition-colors cursor-pointer"
+                                aria-label="Refresh Data"
+                                title="Refresh Data">
                             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
+                            </svg>
+                        </button>
+                        
+                        <!-- Dark Mode Toggle Button (Pojok Kanan Atas) -->
+                        <button id="dark-mode-toggle" 
+                                class="p-2 rounded-lg hover:bg-gray-100 text-gray-600 hover:text-amber-500 transition-colors cursor-pointer flex items-center justify-center focus:outline-none"
+                                aria-label="Toggle Dark Mode"
+                                title="Ganti Mode Gelap / Terang">
+                            <!-- Moon Icon (tampil saat light mode) -->
+                            <svg id="theme-moon-icon" class="w-5 h-5 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"></path>
+                            </svg>
+                            <!-- Sun Icon (tampil saat dark mode) -->
+                            <svg id="theme-sun-icon" class="w-5 h-5 text-amber-400 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"></path>
                             </svg>
                         </button>
                     </div>
@@ -1492,7 +1786,7 @@
     <!-- JavaScript Modules -->
     <!-- html2canvas for export to image -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-    <script type="module" src="src/js/admin.js?v=2026111406"></script>
+    <script type="module" src="src/js/admin.js?v=2026111407"></script>
     
 </body>
 </html>
