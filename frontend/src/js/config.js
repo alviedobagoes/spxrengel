@@ -254,10 +254,10 @@ function isDevelopment() {
  */
 function getEnvironmentApiUrl() {
     if (isDevelopment()) {
-        return 'https://spx-soko-attendance-api-production.spxsoko.workers.dev';
+        return 'https://spx-rengel-api.alviedobagoes43.workers.dev';
     } else {
         // Production - UPDATE THIS with your actual Worker URL
-        return 'https://spx-soko-attendance-api-production.spxsoko.workers.dev';
+        return 'https://spx-rengel-api.alviedobagoes43.workers.dev';
     }
 }
 
