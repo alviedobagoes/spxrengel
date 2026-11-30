@@ -20,7 +20,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '18'
+          node-version: '22'
 
       - name: Install dependencies
         run: |
@@ -37,7 +37,6 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           workingDirectory: ./backend
           command: deploy --env=production
-          secrets: |
-            SUPABASE_SERVICE_KEY
+          secrets: ${{ secrets.SUPABASE_SERVICE_KEY != '' && 'SUPABASE_SERVICE_KEY' || '' }}
         env:
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
