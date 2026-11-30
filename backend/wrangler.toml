@@ -36,3 +36,4 @@ bucket_name = "spx-rengel"
 # SUPABASE_SERVICE_KEY is set as a secret via Cloudflare dashboard or wrangler secret
 [env.production.vars]
 SUPABASE_URL = "https://ktrkokiqwkjyqmlahxwk.supabase.co"
+# Deploy trigger
