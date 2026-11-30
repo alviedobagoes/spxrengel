@@ -150,7 +150,7 @@ export function isWithinHubRadius(currentPos, hubPos) {
         isWithinRadius,
         distance: Math.round(distance), // Round to nearest meter
         requiredRadius: hubPos.radius_meters,
-        hubName: hubPos.hub_name || 'Soko Hub'
+        hubName: hubPos.hub_name || 'Rengel Hub'
     };
 }
 

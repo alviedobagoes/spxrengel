@@ -127,7 +127,7 @@ async function updateHubLocation(request, env) {
             latitude: lat,
             longitude: lng,
             radius_meters: radius,
-            hub_name: hub_name || 'SPX Soko Hub',
+            hub_name: hub_name || 'SPX Rengel Hub',
             updated_by: updated_by || null
         });
         

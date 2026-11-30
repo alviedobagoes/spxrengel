@@ -78,7 +78,7 @@ async function getInfo(request, env) {
     return corsResponse(request, {
         success: true,
         api: {
-            name: 'SPX Soko Attendance API',
+            name: 'SPX Rengel Attendance API',
             version: '1.0.0',
             description: 'Face recognition attendance system',
             endpoints: {

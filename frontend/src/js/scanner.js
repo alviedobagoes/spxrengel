@@ -586,7 +586,7 @@ async function triggerAttendanceScan(match) {
                     const maxDistance = formatDistance(validation.requiredRadius);
                     
                     showGPSErrorNotification(
-                        `Absen Wajib Di Area Soko Hub. Ojo Ngeyel!\n\n` +
+                        `Absen Wajib Di Area Rengel Hub. Ojo Ngeyel!\n\n` +
                         `Jarak Anda: ${distance}\n` +
                         `Batas Maksimal: ${maxDistance}`
                     );

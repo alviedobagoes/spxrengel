@@ -1411,7 +1411,7 @@ async function handleExportAbsentToPNG() {
             <div style="font-family: Arial, sans-serif;">
                 <!-- Header -->
                 <div style="text-align: center; margin-bottom: 30px; border-bottom: 3px solid #f59e0b; padding-bottom: 20px;">
-                    <h1 style="color: #f59e0b; font-size: 32px; margin: 0 0 10px 0;">SPX Soko Hub</h1>
+                    <h1 style="color: #f59e0b; font-size: 32px; margin: 0 0 10px 0;">SPX Rengel Hub</h1>
                     <h2 style="color: #1f2937; font-size: 24px; margin: 0 0 10px 0;">Daftar Karyawan Belum Absen</h2>
                     <p style="color: #6b7280; font-size: 16px; margin: 0;">${formattedDate}</p>
                 </div>

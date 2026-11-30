@@ -277,7 +277,7 @@ async function handleRequest(request, env, ctx) {
             response = new Response(
                 JSON.stringify({
                     success: true,
-                    message: 'SPX Soko Attendance API',
+                    message: 'SPX Rengel Attendance API',
                     version: '1.0.0',
                     endpoints: {
                         health: '/api/health',

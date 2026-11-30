@@ -399,7 +399,7 @@ async function updateHubSettings(db, settings) {
         latitude,
         longitude,
         radius_meters || 500,
-        hub_name || 'SPX Soko Hub',
+        hub_name || 'SPX Rengel Hub',
         new Date().toISOString(),
         updated_by || null,
         hubId
