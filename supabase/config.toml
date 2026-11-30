@@ -1,7 +1,7 @@
 # Supabase Project Configuration
 # https://supabase.com/docs/guides/cli/config
 
-project_id = "xewsujwimdubamfkqgey"
+project_id = "ktrkokiqwkjyqmlahxwk"
 
 [api]
 enabled = true

@@ -1,38 +1,38 @@
-name = "spx-soko-attendance-api"
+name = "spx-rengel-api"
 main = "src/index.js"
 compatibility_date = "2024-09-23"
 compatibility_flags = ["nodejs_compat"]
 
-# Account ID (will be set during deployment)
-# account_id = "your-account-id"
+account_id = "74a1f2b1d041745fdecc173734c3e007"
 
 # D1 Database Binding (Development)
 [[d1_databases]]
 binding = "DB"
-database_name = "spx-soko-attendance-db"
-database_id = "b1f13a6a-e159-4ef3-91a9-3dbae65d83f3"
+database_name = "spx-rengel"
+database_id = "ae8a5020-1893-48fa-b480-09130e46e837"
 
 # R2 Bucket Binding (Development)
 [[r2_buckets]]
 binding = "ATTENDANCE_BUCKET"
-bucket_name = "spx-soko-attendance"
+bucket_name = "spx-rengel"
 
 # Local development settings
 [dev]
 port = 8787
+
 [env.production]
-name = "spx-soko-attendance-api-production"
+name = "spx-rengel-api"
 
 [[env.production.d1_databases]]
 binding = "DB"
-database_name = "spx-soko-attendance-production"
-database_id = "9c5413f8-0dd0-424f-b1a5-a94f9fdebeac"
+database_name = "spx-rengel"
+database_id = "ae8a5020-1893-48fa-b480-09130e46e837"
 
 [[env.production.r2_buckets]]
 binding = "ATTENDANCE_BUCKET"
-bucket_name = "spx-soko-attendance-production"
+bucket_name = "spx-rengel"
 
 # Supabase configuration (replaces D1 as primary database)
-# SUPABASE_SERVICE_KEY is set as a secret via: wrangler secret put SUPABASE_SERVICE_KEY --env production
+# SUPABASE_SERVICE_KEY is set as a secret via Cloudflare dashboard or wrangler secret
 [env.production.vars]
-SUPABASE_URL = "https://xewsujwimdubamfkqgey.supabase.co"
+SUPABASE_URL = "https://ktrkokiqwkjyqmlahxwk.supabase.co"
