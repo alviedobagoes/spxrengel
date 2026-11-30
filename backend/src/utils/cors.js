@@ -13,8 +13,10 @@ const ALLOWED_ORIGINS = [
     'http://127.0.0.1:8080',          // Alternative localhost
     'http://localhost:5500',           // Live Server default port
     'http://127.0.0.1:5500',          // Live Server alternative
-    // Production origins - Cloudflare Pages
+    // Production origins - Cloudflare Pages & Workers
     'https://*.pages.dev',             // Wildcard for all Cloudflare Pages deployments
+    'https://*.alviedobagoes43.workers.dev', // Cloudflare Workers subdomain
+    'https://spxrengel.alviedobagoes43.workers.dev', // Production Frontend Worker
     'https://spx-soko-attendance.pages.dev',  // Specific Pages deployment
     // Custom domains
     'https://absensi.spxsoko.online',  // Production custom domain
