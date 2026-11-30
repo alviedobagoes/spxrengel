@@ -599,32 +599,41 @@ async function bulkInsertEmployees(db, employeesData) {
         failed: 0,
         errors: []
     };
-    
+
+    // Fetch all existing employee IDs in 1 query to avoid N+1 subrequest limit / timeouts
+    const existingEmployees = await getAllEmployees(db);
+    const existingIds = new Set(existingEmployees.map(e => String(e.employee_id)));
+    const seenInBatch = new Set();
+    const validRows = [];
+    const now = new Date().toISOString();
+
     for (const employeeData of employeesData) {
         try {
+            const empId = String(employeeData.employee_id || '').trim();
+            if (!empId) {
+                throw new Error('Employee ID is required');
+            }
+
             // Validate role
             const role = employeeData.role || 'Rider Dedicated';
             if (!validRoles.includes(role)) {
                 throw new Error(`Invalid role: ${role}`);
             }
-            
-            // Check if employee_id already exists
-            const existing = await getEmployeeByEmployeeId(db, employeeData.employee_id);
-            if (existing) {
-                throw new Error(`Employee ID ${employeeData.employee_id} already exists`);
+
+            // Check if employee_id already exists in DB or current batch
+            if (existingIds.has(empId) || seenInBatch.has(empId)) {
+                throw new Error(`Employee ID ${empId} already exists`);
             }
-            
-            // Insert employee
-            await insertEmployee(db, {
-                employee_id: employeeData.employee_id,
+
+            seenInBatch.add(empId);
+            validRows.push({
+                employee_id: empId,
                 name: employeeData.name,
                 role: role,
                 enrolled_status: employeeData.enrolled_status || 'not_enrolled',
                 user_id: null,
-                created_at: new Date().toISOString()
+                created_at: now
             });
-            
-            results.success++;
         } catch (error) {
             results.failed++;
             results.errors.push({
@@ -634,7 +643,34 @@ async function bulkInsertEmployees(db, employeesData) {
             });
         }
     }
-    
+
+    if (validRows.length === 0) {
+        return results;
+    }
+
+    // Fast bulk insert for Supabase (1 request per 200 rows)
+    if (db.client) {
+        const CHUNK_SIZE = 200;
+        for (let i = 0; i < validRows.length; i += CHUNK_SIZE) {
+            const chunk = validRows.slice(i, i + CHUNK_SIZE);
+            const { error } = await db.client.from('employees').insert(chunk);
+            if (error) {
+                throw new Error(`[employees] Bulk INSERT error: ${error.message}`);
+            }
+            results.success += chunk.length;
+        }
+    } else {
+        // D1 fallback using batch
+        const stmts = validRows.map(row =>
+            db.prepare(
+                `INSERT INTO employees (employee_id, name, role, enrolled_status, user_id, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?)`
+            ).bind(row.employee_id, row.name, row.role, row.enrolled_status, row.user_id, row.created_at)
+        );
+        await db.batch(stmts);
+        results.success += validRows.length;
+    }
+
     return results;
 }
 
