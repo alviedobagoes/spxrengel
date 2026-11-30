@@ -59,8 +59,8 @@ async function createRoster(request, env) {
             // New format: [{ employee_id, district }]
             employeeList = employee_data;
         } else if (employee_ids && Array.isArray(employee_ids) && employee_ids.length > 0) {
-            // Old format: ["123", "456"] - default to SOKO district
-            employeeList = employee_ids.map(id => ({ employee_id: id, district: 'SOKO' }));
+            // Old format: ["123", "456"] - default to RENGEL district
+            employeeList = employee_ids.map(id => ({ employee_id: id, district: 'RENGEL' }));
         } else {
             return corsErrorResponse(
                 request,
@@ -111,7 +111,7 @@ async function createRoster(request, env) {
             
             for (const empData of employeeList) {
                 const employee_id = empData.employee_id;
-                const district = empData.district || 'SOKO';
+                const district = empData.district || 'RENGEL';
                 
                 // Check if employee exists (from batch)
                 const employee = employeeMap[employee_id];

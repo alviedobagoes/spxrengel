@@ -740,7 +740,7 @@ async function insertRoster(db, rosterData) {
         date: rosterData.date,
         employee_id: rosterData.employee_id,
         employee_name: rosterData.employee_name,
-        district: rosterData.district || 'SOKO'
+        district: rosterData.district || 'RENGEL'
     });
     
     const stmt = db.prepare(
@@ -754,7 +754,7 @@ async function insertRoster(db, rosterData) {
             rosterData.date,
             rosterData.employee_id,
             rosterData.employee_name,
-            rosterData.district || 'SOKO',
+            rosterData.district || 'RENGEL',
             rosterData.created_at,
             rosterData.created_by || null
         )
